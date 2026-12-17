@@ -1,0 +1,35 @@
+const vm=require("node:vm"),fs=require("node:fs"),assert=require('node:assert/strict');
+const js=new vm.Script(fs.readFileSync(__dirname+'/SiriLLM-v4.js','utf8'));
+const store={},bytes=Buffer.alloc(385000); Buffer.from('89504e470d0a1a0a0000000d49484452','hex').copy(bytes);bytes.writeUInt32BE(1152,16);bytes.writeUInt32BE(864,20);
+let broken=false,mode='draw',calls=[];
+const chat='gemini-4-neon',draw='gemini-nano-banana-3';
+const args={Provider:"gemini",GeminiKey:"mock-only",GeminiModel:chat,ImageProvider:"gemini",ImageModel:draw,LogLevel:"INFO"};
+function run(url,body,headers={}){return new Promise((resolve,reject)=>{
+const env={console,setTimeout,clearTimeout,$rocket:{},$argument:Object.entries(args).map(([k,v])=>k+'="'+v+'"').join('&'),$request:{url,method:body?'POST':'GET',body:JSON.stringify(body),headers},
+$persistentStore:{read:k=>store[k],write:(v,k)=>{if(broken&&k.startsWith('SiriLLMImage_'))return false;store[k]=v;return true}},
+$httpClient:{post:(req,cb)=>{
+const image=req.url.includes(draw);
+calls.push(image?draw:JSON.parse(req.body).model);
+const data=image?{candidates:[{content:{parts:[{inlineData:{mimeType:'image/png',data:bytes.toString('base64')}}]}}]}:{choices:[{message:mode==='draw'?{content:'',tool_calls:[{function:{name:'generate_image',arguments:'{"prompt":"penguin","caption":"ok"}'}}]}:{content:'hello'}}]};
+cb(null,{status:200,headers:{}},JSON.stringify(data))}},
+$done:p=>resolve(p.response)};
+Promise.resolve(js.runInNewContext(env,{timeout:3000})).catch(reject)
+})}
+const state=()=>JSON.parse(store.SiriLLM).history[0];
+const ask=()=>run("https://prod-yabuli.qianwen.com/v1/sessions/responses",{input:[{type:"message",message:{role:"user",content:[{type:"text",text:"画企鹅"}]}}]});
+(async()=>{
+const r=await ask();console.log(state());assert.deepEqual(calls,[chat,draw]);assert.equal(state().drawModel,draw);assert(state().ok);
+const url=r.body.match(/https:[^" ]+?\.png/)[0];const id=state().cacheId;
+const pic=await run(url);assert.equal(pic.status,200);assert(bytes.equals(Buffer.from(pic.body)));assert.match(state().step,/已读取/);
+const link=(await run('https://oauth2-open.qianwen.com/gateway/oauth/banned')).headers.Location;
+const page=await run(link);assert(page.body.includes('最近请求 · V4'));assert(page.body.includes("Shadowrocket"));
+for(const tag of page.body.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)) new vm.Script(tag[1]);
+const api=link.split('?')[0]+'api/state';
+const view=async()=>JSON.parse((await run(api,{},{"X-Siri-Token":link.split('?t=')[1]})).body);
+let stat=await view();assert.equal(stat.history[0].drawModel,draw);assert.equal(stat.history[0].model,chat);
+const preview=await run(api.replace("api/state","api/preview"),{at:state().t},{"X-Siri-Token":link.split("?t=")[1]});assert.equal(JSON.parse(preview.body).b64,bytes.toString("base64"));assert.equal((await run(api.replace("api/state","api/preview"),{at:state().t})).status,401);
+delete store['SiriLLMImage_'+id+'_1'];assert.equal((await run(url)).status,404);assert.match((await view()).history[0].step,/缓存缺失/);
+broken=true;await ask();assert.equal(state().ok,false);assert.match(state().error,/存储/);
+mode='text';await ask();assert.equal(state().kind,'text');assert(!state().drawModel);
+console.log('PASS')
+})().catch(e=>{console.error(e);process.exitCode=1})
