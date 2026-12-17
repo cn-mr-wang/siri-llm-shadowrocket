@@ -1393,7 +1393,7 @@ const ACTIONS = {
  if(candidates.length!==1)return {ok:false,error:"此记录不可预览"};
  const img=loadImage(candidates[0].cacheId);
  if(!img||!["image/png","image/jpeg","image/webp"].includes(img.mime))return {ok:false,error:"图片已过期或缓存不完整"};
- return {ok:true,mime:img.mime,b64:img.b64,url:"https://oauth2-open.qianwen.com/yabuli/image-generation/prod/final/siri-llm/"+candidates[0].cacheId+"."+({"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}[img.mime])};
+ return {ok:true,mime:img.mime,b64:img.b64,url:"https://yabuli-sh-prod.oss-cn-shanghai.aliyuncs.com/yabuli/image-generation/prod/final/siri-llm/"+candidates[0].cacheId+"."+({"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}[img.mime])};
  },
 	state: () => buildView(),
 	save,
@@ -1838,9 +1838,9 @@ async function generateImage(image, prompt, { timeout, policy, cacheSource }) {
   if(size>MAX_IMAGE_BYTES) throw new UpstreamError("图片超过缓存上限");
   if(size>=24 && (raw.indexOf("=")===-1 || raw.indexOf("=")>=raw.length-2)){
    stage("读取图片头 "+Math.ceil(size/1024)+" KB");
-   const header=base64ToBytes(raw.slice(0,65536));
+   const header=base64ToBytes(raw.slice(0,4096));
    const meta=inspectImage(header);
-   if(meta.known && (meta.mime !== "image/jpeg" || raw.length<=4096 || (meta.width!==1024 || meta.height!==1024))){
+   if(raw.length<=4096){
     cacheSource.size=size;
     cacheSource.b64=raw;
     cacheSource.meta=meta;
@@ -1848,7 +1848,6 @@ async function generateImage(image, prompt, { timeout, policy, cacheSource }) {
    }
   }
  }
- stage("完整图片解码");
  const bytes = result.b64 ? base64ToBytes(result.b64) : await downloadImage(result.url, { timeout: left, policy });
 	if (bytes.length === 0) throw new UpstreamError("上游返回的图片是空的。");
  if(cacheSource && result.b64) cacheSource.b64=result.b64;
@@ -3404,7 +3403,7 @@ const SIRI_HOST = "prod-yabuli.qianwen.com";
 /** 账号信息接口所在的主机（设置页里显示的账号名从这里来） */
 const OAUTH_HOST = "oauth2-open.qianwen.com";
 /** 千问生成图片后存放的主机。生成的图片也放在它名下，客户端对这个主机最放心 */
-const IMAGE_HOST = "oauth2-open.qianwen.com";
+const IMAGE_HOST = "yabuli-sh-prod.oss-cn-shanghai.aliyuncs.com";
 /** 本地图片的路径前缀。真实的千问图片在 .../final/日期/ 下，不会和这里冲突 */
 const IMAGE_PATH = "/yabuli/image-generation/prod/final/siri-llm/";
 
@@ -4012,7 +4011,7 @@ function client(boot) {
 	const historyCard = () => {
 		const items = view.history.slice(0, 8);
 		return card(
-			{ title: "最近请求 · V4.9", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
+			{ title: "最近请求 · V4.10", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
 			items.length ? list(items.map(logRow)) : h("div", { class: "empty" }, h("p", { class: "t" }, "还没有请求"), h("p", {}, "用 Siri、写作工具或视觉智能问一次，这里就会有记录。")),
 		);
 	};
@@ -5838,7 +5837,7 @@ function stage(label) {
  try {
   const store=globalThis.$persistentStore;
   if(label===undefined)return store.read("SiriLLMStage41")||"";
-  store.write(label ? new Date().toLocaleTimeString()+" · 请求端 4.9 · "+label : "", "SiriLLMStage41");
+  store.write(label ? new Date().toLocaleTimeString()+" · 请求端 4.10 · "+label : "", "SiriLLMStage41");
  } catch { return ""; }
 }
 const routes=use("constants").PATTERNS;
