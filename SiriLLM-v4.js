@@ -1812,7 +1812,23 @@ async function generateImage(image, prompt, { timeout, policy, cacheSource }) {
 	const result = parseImageResponse(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"));
 	// 下载只能用生成剩下的时间，两段加起来不能超过总时限
 	const left = Math.max(1, secondsLeft(started, timeout));
-	const bytes = result.b64 ? base64ToBytes(result.b64) : await downloadImage(result.url, { timeout: left, policy });
+	if(cacheSource && result.b64 && result.b64.length%4===0 && !/[^A-Za-z0-9+/=]/.test(result.b64)){
+  const raw=result.b64;
+  const size=raw.length/4*3-(raw.endsWith("==")?2:raw.endsWith("=")?1:0);
+  if(size>MAX_IMAGE_BYTES) throw new UpstreamError("图片超过缓存上限");
+  if(size>=24 && (raw.indexOf("=")===-1 || raw.indexOf("=")>=raw.length-2)){
+   stage("读取图片头 "+Math.ceil(size/1024)+" KB");
+   const header=base64ToBytes(raw.slice(0,4096));
+   const meta=inspectImage(header);
+   if(meta.mime!=="image/jpeg" || raw.length<=4096){
+    cacheSource.size=size;
+    cacheSource.b64=raw;
+    cacheSource.meta=meta;
+    return header;
+   }
+  }
+ }
+ const bytes = result.b64 ? base64ToBytes(result.b64) : await downloadImage(result.url, { timeout: left, policy });
 	if (bytes.length === 0) throw new UpstreamError("上游返回的图片是空的。");
  if(cacheSource && result.b64) cacheSource.b64=result.b64;
 	return bytes;
@@ -1839,18 +1855,21 @@ function inspectImage(bytes) {
  * @throws {UpstreamError} 图片太大或格式不支持时
  */
 function publishImage(bytes, source) {
-	const info = inspectImage(bytes);
-	const id = randomHex(32);
-	stage("准备分块 "+Math.ceil(bytes.length/1024)+" KB");
+	stage("检查图片格式");
+ const info = source?.meta || inspectImage(bytes);
+ const size=source?.size || bytes.length;
+ stage("创建图片编号");
+ const id = randomHex(32);
+	stage("准备分块 "+Math.ceil(size/1024)+" KB");
  // 直接复用标准 Base64，其他格式只对当前片段编码
  const raw=source?.b64;
- const reuse=raw && raw.length===4*Math.ceil(bytes.length/3) && !/[^A-Za-z0-9+/=]/.test(raw);
+ const reuse=raw && raw.length===4*Math.ceil(size/3) && !/[^A-Za-z0-9+/=]/.test(raw);
  saveImage({ id, mime: info.mime, b64: reuse ? raw : {
   length:4*Math.ceil(bytes.length/3),
   slice:(start,end)=>bytesToBase64(bytes.subarray(start*3/4,end*3/4))
  } });
  stage("缓存完成");
-	return { cacheId:id, mime:info.mime, size:bytes.length, url: `https://${IMAGE_HOST}${IMAGE_PATH}${id}.${info.ext}`, width: info.width, height: info.height };
+	return { cacheId:id, mime:info.mime, size, url: `https://${IMAGE_HOST}${IMAGE_PATH}${id}.${info.ext}`, width: info.width, height: info.height };
 }
 
 
@@ -2916,7 +2935,7 @@ async function drawImage(cfg, messages, call, replyText, left) {
 		stage("等待绘图模型");
   const cacheSource={};
   const bytes = await generateImage(cfg.image, prompt, { cacheSource, timeout: left(), policy: cfg.policy });
-		stage("收到图片，准备缓存");
+		stage("绘图返回");
   return { ok: true, kind: "image", text: caption, image: { ...publishImage(bytes,cacheSource), prompt } };
 	} catch (error) {
 		return fail(reasonOf(error));
@@ -3969,7 +3988,7 @@ function client(boot) {
 	const historyCard = () => {
 		const items = view.history.slice(0, 8);
 		return card(
-			{ title: "最近请求 · V4.2", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
+			{ title: "最近请求 · V4.3", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
 			items.length ? list(items.map(logRow)) : h("div", { class: "empty" }, h("p", { class: "t" }, "还没有请求"), h("p", {}, "用 Siri、写作工具或视觉智能问一次，这里就会有记录。")),
 		);
 	};
@@ -5795,7 +5814,7 @@ function stage(label) {
  try {
   const store=globalThis.$persistentStore;
   if(label===undefined)return store.read("SiriLLMStage41")||"";
-  store.write(label ? new Date().toLocaleTimeString()+" · "+label : "", "SiriLLMStage41");
+  store.write(label ? new Date().toLocaleTimeString()+" · 请求端 4.3 · "+label : "", "SiriLLMStage41");
  } catch { return ""; }
 }
 const routes=use("constants").PATTERNS;
