@@ -150,11 +150,11 @@ function run() {
 		imageStage(id,"收到取图请求"); const image = id ? loadImage(id) : null;
 		if (!image) { imageStage(id,"取图失败 · 缓存缺失");
 			log.warn(`本地没有这张图片：${id ?? "地址格式不对"}`);
-			return complete({ response: { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" }, body: NOT_FOUND } });
+			return complete({ response: { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" }, body: NOT_FOUND.buffer } });
 		}
 		const bytes = base64ToBytes(image.b64);
         const request = globalThis.$request ?? {};
-        const headers = {"Content-Type": image.mime, "Accept-Ranges":"bytes", "Cache-Control":"public, max-age=86400"};
+        const headers = {"Content-Type": image.mime, "Accept-Ranges":"bytes", "Cache-Control":"private, max-age=300"};
         const range = Object.entries(request.headers ?? {}).find(([k])=>k.toLowerCase()==="range")?.[1];
         let status=200, payload=bytes;
         if(range){
@@ -163,7 +163,7 @@ function run() {
           let end=m?.[1]&&m?.[2]?Math.min(Number(m[2]),bytes.length-1):bytes.length-1;
           if(!m||(!m[1]&&!m[2])||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>end||start>=bytes.length){
             imageStage(id,"取图失败 · Range 无效");
-            return complete({response:{status:416,headers:{...headers,"Content-Range":"bytes */"+bytes.length,"Content-Length":"0"},body:new Uint8Array(0)}});
+            return complete({response:{status:416,headers:{...headers,"Content-Range":"bytes */"+bytes.length,"Content-Length":"0"},body:new ArrayBuffer(0)}});
           }
           status=206; payload=bytes.slice(start,end+1);
           headers["Content-Range"]="bytes "+start+"-"+end+"/"+bytes.length;
@@ -4011,7 +4011,7 @@ function client(boot) {
 	const historyCard = () => {
 		const items = view.history.slice(0, 8);
 		return card(
-			{ title: "最近请求 · V4.6", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
+			{ title: "最近请求 · V4.5", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
 			items.length ? list(items.map(logRow)) : h("div", { class: "empty" }, h("p", { class: "t" }, "还没有请求"), h("p", {}, "用 Siri、写作工具或视觉智能问一次，这里就会有记录。")),
 		);
 	};
@@ -5837,7 +5837,7 @@ function stage(label) {
  try {
   const store=globalThis.$persistentStore;
   if(label===undefined)return store.read("SiriLLMStage41")||"";
-  store.write(label ? new Date().toLocaleTimeString()+" · 请求端 4.6 · "+label : "", "SiriLLMStage41");
+  store.write(label ? new Date().toLocaleTimeString()+" · 请求端 4.5 · "+label : "", "SiriLLMStage41");
  } catch { return ""; }
 }
 const routes=use("constants").PATTERNS;
