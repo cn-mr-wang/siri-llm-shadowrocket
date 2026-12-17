@@ -956,12 +956,12 @@ const KEY = "SiriLLM";
 /** 图片存在 SiriLLMImage_<id>，值是 { mime, b64 }；大图拆成几块，后面的块存在 SiriLLMImage_<id>_<序号>，值是 { b64 } */
 const IMAGE_PREFIX = "SiriLLMImage_";
 /** 每块 b64 的字符数（4 的倍数）。Surge 单个存储值最大 4MB，留足余量 */
-const CHUNK_CHARS = 240_000;
+const CHUNK_CHARS = 60_000;
 /** 一张图最多拆几块 */
-const MAX_CHUNKS = 50;
+const MAX_CHUNKS = 200;
 /** 本地最多留几张图、所有图加起来最多几块 */
 const KEEP_IMAGES = 5;
-const KEEP_CHUNKS = 75;
+const KEEP_CHUNKS = 300;
 /** 请求记录最多留几条（设置面板的「最近请求」用） */
 const KEEP_HISTORY = 20;
 
@@ -1044,7 +1044,8 @@ function saveImage({ id, mime, b64 }) {
 	const written = [];
 	try {
 		for (let index = 0; index < parts; index++) {
-			const key = chunkKey(id, index);
+			if(index===0 || index===parts-1 || index%10===0) stage("写入图片 "+(index+1)+"/"+parts);
+   const key = chunkKey(id, index);
 			const piece = b64.slice(index * CHUNK_CHARS, (index + 1) * CHUNK_CHARS);
 			written.push(key);
 			if (Storage.setItem(key, index ? { b64: piece } : { mime, b64: piece, ...(parts > 1 && { parts }) }) === false || Storage.getItem(key)?.b64 !== piece) throw new Error(`图片没能写进 ${APP} 本地存储。`);
@@ -1053,7 +1054,8 @@ function saveImage({ id, mime, b64 }) {
 		for (const key of written) Storage.removeItem(key);
 		throw error;
 	}
-	const kept = [...(readState().images ?? []).map(entry => (typeof entry === "string" ? { id: entry, n: 1 } : entry)), { id, n: parts }];
+	stage("更新图片索引");
+ const kept = [...(readState().images ?? []).map(entry => (typeof entry === "string" ? { id: entry, n: 1 } : entry)), { id, n: parts }];
 	let chunks = kept.reduce((sum, entry) => sum + entry.n, 0);
 	while (kept.length > 1 && (kept.length > KEEP_IMAGES || chunks > KEEP_CHUNKS)) {
 		const old = kept.shift();
@@ -1798,7 +1800,7 @@ async function downloadImage(url, { timeout, policy }) {
  * @returns {Promise<Uint8Array>} 图片字节
  * @throws {UpstreamError} 请求失败、返回里没有图片时
  */
-async function generateImage(image, prompt, { timeout, policy }) {
+async function generateImage(image, prompt, { timeout, policy, cacheSource }) {
 	const started = Date.now();
 	const request = buildImageRequest(image, prompt);
 	let response;
@@ -1812,6 +1814,7 @@ async function generateImage(image, prompt, { timeout, policy }) {
 	const left = Math.max(1, secondsLeft(started, timeout));
 	const bytes = result.b64 ? base64ToBytes(result.b64) : await downloadImage(result.url, { timeout: left, policy });
 	if (bytes.length === 0) throw new UpstreamError("上游返回的图片是空的。");
+ if(cacheSource && result.b64) cacheSource.b64=result.b64;
 	return bytes;
 }
 
@@ -1835,10 +1838,18 @@ function inspectImage(bytes) {
  * @returns {{url:string,width:number,height:number}} 本地图片地址和图片尺寸
  * @throws {UpstreamError} 图片太大或格式不支持时
  */
-function publishImage(bytes) {
+function publishImage(bytes, source) {
 	const info = inspectImage(bytes);
 	const id = randomHex(32);
-	saveImage({ id, mime: info.mime, b64: bytesToBase64(bytes) });
+	stage("准备分块 "+Math.ceil(bytes.length/1024)+" KB");
+ // 直接复用标准 Base64，其他格式只对当前片段编码
+ const raw=source?.b64;
+ const reuse=raw && raw.length===4*Math.ceil(bytes.length/3) && !/[^A-Za-z0-9+/=]/.test(raw);
+ saveImage({ id, mime: info.mime, b64: reuse ? raw : {
+  length:4*Math.ceil(bytes.length/3),
+  slice:(start,end)=>bytesToBase64(bytes.subarray(start*3/4,end*3/4))
+ } });
+ stage("缓存完成");
 	return { cacheId:id, mime:info.mime, size:bytes.length, url: `https://${IMAGE_HOST}${IMAGE_PATH}${id}.${info.ext}`, width: info.width, height: info.height };
 }
 
@@ -2903,9 +2914,10 @@ async function drawImage(cfg, messages, call, replyText, left) {
 	if (left() < MIN_SECONDS) return fail(`等待时间不够了，请在${PARAMS}里把 Timeout 调大一些。`);
 	try {
 		stage("等待绘图模型");
-  const bytes = await generateImage(cfg.image, prompt, { timeout: left(), policy: cfg.policy });
+  const cacheSource={};
+  const bytes = await generateImage(cfg.image, prompt, { cacheSource, timeout: left(), policy: cfg.policy });
 		stage("收到图片，准备缓存");
-  return { ok: true, kind: "image", text: caption, image: { ...publishImage(bytes), prompt } };
+  return { ok: true, kind: "image", text: caption, image: { ...publishImage(bytes,cacheSource), prompt } };
 	} catch (error) {
 		return fail(reasonOf(error));
 	}
@@ -3049,7 +3061,8 @@ async function run() {
 		const started = Date.now();
 		stage("准备调用模型");
   const outcome = cfg.ok ? await (mode === "compose" ? compose : feature === "vision" ? see : converse)(cfg, messages, started) : { ok: false, kind: "text", text: lines("还没配置好", `原因：${cfg.error}`, `处理：${FIX_HINT}`), error: cfg.error };
-		const ms = Date.now() - started;
+		if(outcome.image) stage("保存会话");
+  const ms = Date.now() - started;
 		
 		log.info(`${outcome.kind === "image" ? "绘图" : ACTION[feature]} ${cfg.label ?? "-"} ${outcome.direct?"直绘":cfg.model ?? "-"}${outcome.kind==="image"&&cfg.image?.model ? " → "+cfg.image.model : ""} ${outcome.ok ? (outcome.image?"已生成":"成功") : `失败：${outcome.error}`} · ${ms} 毫秒 · ${outcome.text.length} 字`);
 
@@ -3956,7 +3969,7 @@ function client(boot) {
 	const historyCard = () => {
 		const items = view.history.slice(0, 8);
 		return card(
-			{ title: "最近请求 · V4.1", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
+			{ title: "最近请求 · V4.2", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
 			items.length ? list(items.map(logRow)) : h("div", { class: "empty" }, h("p", { class: "t" }, "还没有请求"), h("p", {}, "用 Siri、写作工具或视觉智能问一次，这里就会有记录。")),
 		);
 	};

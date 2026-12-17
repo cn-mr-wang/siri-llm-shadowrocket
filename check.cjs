@@ -1,12 +1,12 @@
 const vm=require("node:vm"),fs=require("node:fs"),assert=require('node:assert/strict');
 const js=new vm.Script(fs.readFileSync(__dirname+'/SiriLLM-v4.js','utf8'));
-const store={},bytes=Buffer.alloc(385000); Buffer.from('89504e470d0a1a0a0000000d49484452','hex').copy(bytes);bytes.writeUInt32BE(1152,16);bytes.writeUInt32BE(864,20);
+const stages=[];let peak=0;const store={},bytes=Buffer.alloc(385000); Buffer.from('89504e470d0a1a0a0000000d49484452','hex').copy(bytes);bytes.writeUInt32BE(1152,16);bytes.writeUInt32BE(864,20);
 let broken=false,mode='draw',calls=[];
 const chat='gemini-4-neon',draw='gemini-nano-banana-3';
 const args={Provider:"gemini",GeminiKey:"mock-only",GeminiModel:chat,ImageProvider:"gemini",ImageModel:draw,LogLevel:"INFO"};
 function run(url,body,headers={}){return new Promise((resolve,reject)=>{
 const env={console,setTimeout,clearTimeout,$rocket:{},$argument:Object.entries(args).map(([k,v])=>k+'="'+v+'"').join('&'),$request:{url,method:body?'POST':'GET',body:JSON.stringify(body),headers},
-$persistentStore:{read:k=>store[k],write:(v,k)=>{if(broken&&k.startsWith('SiriLLMImage_'))return false;store[k]=v;return true}},
+$persistentStore:{read:k=>store[k],write:(v,k)=>{if(k==="SiriLLMStage41")stages.push(v);if(k.startsWith("SiriLLMImage_"))peak=Math.max(peak,v.length);if(broken&&k.startsWith('SiriLLMImage_'))return false;store[k]=v;return true}},
 $httpClient:{post:(req,cb)=>{
 const image=req.url.includes(draw);
 calls.push(image?draw:JSON.parse(req.body).model);
@@ -34,5 +34,5 @@ for(const prompt of ["帮我画一条狗","直接画图，小企鹅"]){
 }
 broken=true;await ask();assert.equal(state().ok,false);assert.match(state().error,/存储/);
 mode='text';await ask();assert.equal(state().kind,'text');assert(!state().drawModel);
-console.log('PASS')
+assert(peak>60000 && peak<61000);assert(stages.some(x=>x.includes("缓存完成")));assert(page.body.includes("最近请求 · V4.2"));console.log("PASS",peak)
 })().catch(e=>{console.error(e);process.exitCode=1})
