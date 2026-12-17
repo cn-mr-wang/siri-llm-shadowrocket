@@ -150,12 +150,28 @@ function run() {
 		imageStage(id,"收到取图请求"); const image = id ? loadImage(id) : null;
 		if (!image) { imageStage(id,"取图失败 · 缓存缺失");
 			log.warn(`本地没有这张图片：${id ?? "地址格式不对"}`);
-			return complete({ response: { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" }, body: NOT_FOUND } });
+			return complete({ response: { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" }, body: NOT_FOUND.buffer } });
 		}
 		const bytes = base64ToBytes(image.b64);
-		log.info(`返回本地图片 ${id} · ${bytes.length} 字节`);
-		imageStage(id,"已读取 · 准备返回 "+bytes.length+" 字节");
- complete({ response: { status: 200, headers: { "Content-Type": image.mime, "Content-Length":String(bytes.byteLength),"Cache-Control":"private, no-store" }, body: bytes } });
+        const request = globalThis.$request ?? {};
+        const headers = {"Content-Type": image.mime, "Accept-Ranges":"bytes", "Cache-Control":"private, max-age=300"};
+        const range = Object.entries(request.headers ?? {}).find(([k])=>k.toLowerCase()==="range")?.[1];
+        let status=200, payload=bytes;
+        if(range){
+          const m=/^bytes=(\d*)-(\d*)$/.exec(String(range));
+          let start=m?.[1]?Number(m[1]):Math.max(0,bytes.length-Number(m?.[2]));
+          let end=m?.[1]&&m?.[2]?Math.min(Number(m[2]),bytes.length-1):bytes.length-1;
+          if(!m||(!m[1]&&!m[2])||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>end||start>=bytes.length){
+            imageStage(id,"取图失败 · Range 无效");
+            return complete({response:{status:416,headers:{...headers,"Content-Range":"bytes */"+bytes.length,"Content-Length":"0"},body:new ArrayBuffer(0)}});
+          }
+          status=206; payload=bytes.slice(start,end+1);
+          headers["Content-Range"]="bytes "+start+"-"+end+"/"+bytes.length;
+        }
+        headers["Content-Length"]=String(payload.byteLength);
+        log.info(`返回本地图片 ${id} · ${bytes.length} 字节`);
+		imageStage(id,"已读取 · 提交 HTTP "+status+" · "+payload.byteLength+" 字节 · "+(request.method||"GET"));
+ return complete({response:{status,headers,body:request.method==="HEAD"?new ArrayBuffer(0):payload.buffer.slice(payload.byteOffset,payload.byteOffset+payload.byteLength)}});
 	} catch (error) {
 		imageStage(id,"取图失败 · 读取或返回异常");log.error("图片返回异常");
 		complete({});
@@ -1048,7 +1064,7 @@ function saveImage({ id, mime, b64 }) {
    const key = chunkKey(id, index);
 			const piece = b64.slice(index * CHUNK_CHARS, (index + 1) * CHUNK_CHARS);
 			written.push(key);
-			if (Storage.setItem(key, index ? { b64: piece } : { mime, b64: piece, ...(parts > 1 && { parts }) }) === false || Storage.getItem(key)?.b64 !== piece) throw new Error(`图片没能写进 ${APP} 本地存储。`);
+			if (Storage.setItem(key, index ? { b64: piece } : { mime, b64: piece, parts, length: b64.length }) === false || Storage.getItem(key)?.b64 !== piece) throw new Error(`图片没能写进 ${APP} 本地存储。`);
 		}
 	} catch (error) {
 		for (const key of written) Storage.removeItem(key);
@@ -1063,6 +1079,8 @@ function saveImage({ id, mime, b64 }) {
 		for (let index = 0; index < old.n; index++) Storage.removeItem(chunkKey(old.id, index));
 	}
 	patchState({ images: kept });
+ const verified=loadImage(id);
+ if(!verified || verified.b64.length!==b64.length)throw new Error("图片缓存完整性校验失败");
 }
 
 /** 读回之前存的图片（把各块拼起来）；找不到、缺块或内容坏了返回 null */
@@ -1076,7 +1094,9 @@ function loadImage(id) {
 		if (typeof piece !== "string") return null;
 		pieces.push(piece);
 	}
-	return { mime: head.mime, b64: pieces.join("") };
+	const b64=pieces.join("");
+ if(head.length!==undefined && b64.length!==head.length)return null;
+ return { mime: head.mime, b64 };
 }
 
 
@@ -1820,7 +1840,7 @@ async function generateImage(image, prompt, { timeout, policy, cacheSource }) {
    stage("读取图片头 "+Math.ceil(size/1024)+" KB");
    const header=base64ToBytes(raw.slice(0,4096));
    const meta=inspectImage(header);
-   if(meta.mime!=="image/jpeg" || raw.length<=4096){
+   if(raw.length<=4096){
     cacheSource.size=size;
     cacheSource.b64=raw;
     cacheSource.meta=meta;
@@ -3988,7 +4008,7 @@ function client(boot) {
 	const historyCard = () => {
 		const items = view.history.slice(0, 8);
 		return card(
-			{ title: "最近请求 · V4.3", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
+			{ title: "最近请求 · V4.4", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
 			items.length ? list(items.map(logRow)) : h("div", { class: "empty" }, h("p", { class: "t" }, "还没有请求"), h("p", {}, "用 Siri、写作工具或视觉智能问一次，这里就会有记录。")),
 		);
 	};
@@ -5814,7 +5834,7 @@ function stage(label) {
  try {
   const store=globalThis.$persistentStore;
   if(label===undefined)return store.read("SiriLLMStage41")||"";
-  store.write(label ? new Date().toLocaleTimeString()+" · 请求端 4.3 · "+label : "", "SiriLLMStage41");
+  store.write(label ? new Date().toLocaleTimeString()+" · 请求端 4.4 · "+label : "", "SiriLLMStage41");
  } catch { return ""; }
 }
 const routes=use("constants").PATTERNS;
