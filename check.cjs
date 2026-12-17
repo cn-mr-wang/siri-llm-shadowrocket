@@ -16,7 +16,7 @@ $done:p=>resolve(p.response)};
 Promise.resolve(js.runInNewContext(env,{timeout:3000})).catch(reject)
 })}
 const state=()=>JSON.parse(store.SiriLLM).history[0];
-const ask=()=>run("https://prod-yabuli.qianwen.com/v1/sessions/responses",{input:[{type:"message",message:{role:"user",content:[{type:"text",text:"画企鹅"}]}}]});
+const ask=(text="画企鹅")=>run("https://prod-yabuli.qianwen.com/v1/sessions/responses",{input:[{type:"message",message:{role:"user",content:[{type:"text",text}]}}]});
 (async()=>{
 const r=await ask();console.log(state());assert.deepEqual(calls,[chat,draw]);assert.equal(state().drawModel,draw);assert(state().ok);
 const url=r.body.match(/https:[^" ]+?\.png/)[0];const id=state().cacheId;
@@ -29,6 +29,9 @@ const view=async()=>JSON.parse((await run(api,{},{"X-Siri-Token":link.split('?t=
 let stat=await view();assert.equal(stat.history[0].drawModel,draw);assert.equal(stat.history[0].model,chat);
 const preview=await run(api.replace("api/state","api/preview"),{at:state().t},{"X-Siri-Token":link.split("?t=")[1]});assert.equal(JSON.parse(preview.body).b64,bytes.toString("base64"));assert.equal((await run(api.replace("api/state","api/preview"),{at:state().t})).status,401);
 delete store['SiriLLMImage_'+id+'_1'];assert.equal((await run(url)).status,404);assert.match((await view()).history[0].step,/缓存缺失/);
+for(const prompt of ["帮我画一条狗","直接画图，小企鹅"]){
+ calls=[];const direct=await ask(prompt); assert.deepEqual(calls,[draw]);assert.equal(state().model,"直绘");assert(direct.body.includes(state().cacheId));assert.match((await view()).stage,/图片响应已构造/);
+}
 broken=true;await ask();assert.equal(state().ok,false);assert.match(state().error,/存储/);
 mode='text';await ask();assert.equal(state().kind,'text');assert(!state().drawModel);
 console.log('PASS')

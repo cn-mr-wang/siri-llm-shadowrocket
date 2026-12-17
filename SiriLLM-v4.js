@@ -1024,7 +1024,8 @@ function recordTest({ ok, ms, provider, model, error }) {
 
 /** 清除累计次数、放行次数、请求记录、最近一次请求和测试结果（余额缓存和已生成的图片不动） */
 function resetStats() {
-	patchState({ ok: 0, fail: 0, passed: 0, last: undefined, test: undefined, history: undefined });
+	stage("");
+ patchState({ ok: 0, fail: 0, passed: 0, last: undefined, test: undefined, history: undefined });
 }
 
 /**
@@ -1233,7 +1234,7 @@ function buildView() {
 		templates: TEMPLATES,
 		features,
 		stats,
-		history: records.map(describeEntry),
+		stage: stage(), history: records.map(describeEntry),
 		config: summarize(cfg, resolveImageConfig(args)),
 		status: {
 			test: test ? describeTest(test) : "",
@@ -2901,8 +2902,10 @@ async function drawImage(cfg, messages, call, replyText, left) {
 	if (!prompt) return fail("模型没有给出画图的描述。");
 	if (left() < MIN_SECONDS) return fail(`等待时间不够了，请在${PARAMS}里把 Timeout 调大一些。`);
 	try {
-		const bytes = await generateImage(cfg.image, prompt, { timeout: left(), policy: cfg.policy });
-		return { ok: true, kind: "image", text: caption, image: { ...publishImage(bytes), prompt } };
+		stage("等待绘图模型");
+  const bytes = await generateImage(cfg.image, prompt, { timeout: left(), policy: cfg.policy });
+		stage("收到图片，准备缓存");
+  return { ok: true, kind: "image", text: caption, image: { ...publishImage(bytes), prompt } };
 	} catch (error) {
 		return fail(reasonOf(error));
 	}
@@ -2952,7 +2955,16 @@ async function see(cfg, messages, started) {
  * @returns {Promise<{ok:boolean,kind:"text"|"image",text:string,error?:string,image?:object}>} 本次结果；失败时 text 是给用户看的说明
  */
 async function converse(cfg, messages, started) {
-	const left = () => secondsLeft(started, cfg.timeout);
+ const left = () => secondsLeft(started, cfg.timeout);
+ const last = messages.findLast(m=>m.role==="user");
+ if(cfg.image?.ok && last?.parts.length===1 && last.parts[0].type==="text" && !/[\r\n]/.test(last.parts[0].text)){
+  const match = userText(messages).match(/^(?:Siri[，,\s]*)?(?:请)?(?:帮我画(?=一只|一条|一张|一幅|一个)|直接画图[，,：:\s]+)(.+)$/i);
+  if(match && match[1].trim() && !/[?？]$/.test(match[1])){
+   const result=await drawImage(cfg,messages,{arguments:{prompt:match[1].trim(),caption:"这是为你画的图。"}},"",left);
+   return {...result,direct:true,chatMs:0,drawMs:Date.now()-started};
+  }
+ }
+ stage("等待对话模型");
 	const input = cfg.vision ? messages : stripImages(messages);
 	const fail = reason => failure(cfg, reason);
 
@@ -3017,9 +3029,11 @@ async function run() {
 	try {
 		const args = loadArgs();
 		setLogLevel(args.LogLevel);
-		const request = readRequest(globalThis.$request?.body, globalThis.$request?.headers);
+		stage("收到请求");
+  const request = readRequest(globalThis.$request?.body, globalThis.$request?.headers);
 		if (!request) {
-			log.warn("请求体不是预期的 Siri 格式，已原样放行");
+			stage("格式未识别");
+   log.warn("请求体不是预期的 Siri 格式，已原样放行");
 			notifyPassThrough("请求格式看不懂，已交给千问", lines("这条请求不是预期的 Siri 对话，没有用你的模型。", "把日志等级调到 DEBUG 再问一次，日志里会有请求的结构。"));
 			return finish({});
 		}
@@ -3027,16 +3041,17 @@ async function run() {
 		const { mode, contentKey, feature } = request;
 		if (!isEnabled(args, feature)) {
 			log.info(`${FEATURE_NAMES[feature]}已在设置里关闭，原样放行`);
-			recordPass(feature);
+			stage("已放行"); recordPass(feature);
 			return finish({});
 		}
 		const { session, messages } = openSession(globalThis.$request?.url, request.messages);
 		const cfg = resolveConfig(args);
 		const started = Date.now();
-		const outcome = cfg.ok ? await (mode === "compose" ? compose : feature === "vision" ? see : converse)(cfg, messages, started) : { ok: false, kind: "text", text: lines("还没配置好", `原因：${cfg.error}`, `处理：${FIX_HINT}`), error: cfg.error };
+		stage("准备调用模型");
+  const outcome = cfg.ok ? await (mode === "compose" ? compose : feature === "vision" ? see : converse)(cfg, messages, started) : { ok: false, kind: "text", text: lines("还没配置好", `原因：${cfg.error}`, `处理：${FIX_HINT}`), error: cfg.error };
 		const ms = Date.now() - started;
 		
-		log.info(`${outcome.kind === "image" ? "绘图" : ACTION[feature]} ${cfg.label ?? "-"} ${cfg.model ?? "-"}${outcome.kind==="image"&&cfg.image?.model ? " → "+cfg.image.model : ""} ${outcome.ok ? (outcome.image?"已生成":"成功") : `失败：${outcome.error}`} · ${ms} 毫秒 · ${outcome.text.length} 字`);
+		log.info(`${outcome.kind === "image" ? "绘图" : ACTION[feature]} ${cfg.label ?? "-"} ${outcome.direct?"直绘":cfg.model ?? "-"}${outcome.kind==="image"&&cfg.image?.model ? " → "+cfg.image.model : ""} ${outcome.ok ? (outcome.image?"已生成":"成功") : `失败：${outcome.error}`} · ${ms} 毫秒 · ${outcome.text.length} 字`);
 
 		if (outcome.ok) {
 			// 模型看不见照片就不存：存了也用不上，还占着本地存储
@@ -3046,18 +3061,20 @@ async function run() {
 
 		const continueUrl = cfg.site || FALLBACK_SITE;
 		const pic=outcome.image;
- const info={kind:outcome.kind,feature,provider:cfg.provider,label:cfg.label,model:cfg.model,ms,chars:outcome.text.length,
+ const info={kind:outcome.kind,feature,provider:cfg.provider,label:cfg.label,model:outcome.direct?"直绘":cfg.model,ms,chars:outcome.text.length,
  ...(outcome.kind==="image"?{drawModel:cfg.image?.model,chatMs:outcome.chatMs,drawMs:outcome.drawMs,cacheId:pic?.cacheId,
  size:pic?.size,mime:pic?.mime,w:pic?.width,h:pic?.height}: {})};
  const note=extra=>{try{recordRequest({...info,...extra})}catch{log.warn("记录不可用")}};
  let body;
+ stage("组装响应");
  try{body=buildBody({mode,feature,contentKey,outcome,messages,continueUrl,session});
  if(pic && !body.includes(pic.cacheId))throw Error("图片引用缺失");
  }catch(err){note({ok:false,error:"响应构造失败"});throw err}
+ stage(outcome.ok?(pic?"图片响应已构造":"文字响应已构造"):"模型或缓存失败");
  note({ok:outcome.ok,error:outcome.error,step:pic?"已缓存 · 等待取图":undefined});
 		finish({ response: { status: 200, headers: SSE_HEADERS, body } });
 	} catch (error) {
-		log.error(reasonOf(error));
+		stage("脚本异常"); log.error(reasonOf(error));
 		// 已经交出响应之后才出的错，请求并没有放行，不用通知
 		if (!finished) notifyPassThrough("脚本出错，请求已交给千问", lines(`原因：${safeReason(error)}`, `详细情况看 ${APP} 的日志。`));
 		finish({});
@@ -3920,7 +3937,7 @@ function client(boot) {
 		const pic=entry.kind==="image",bad=entry.step?.includes("失败"),sec=n=>(n/1000).toFixed(1)+" 秒";
  const tone = bad?"bad":entry.pass ? "muted" : entry.ok ? "good" : "bad";
 		const name = featureName(entry.feature) + (entry.kind === "image" ? SEP + "绘图" : "");
-		const detail = entry.pass ? [entry.when, "原样交给千问"] : [entry.when, entry.seconds, entry.chars ? entry.chars + " 字" : "", pic?"对话 "+entry.model:entry.model];
+		const detail = entry.pass ? [entry.when, "原样交给千问"] : [entry.when, entry.seconds, entry.chars ? entry.chars + " 字" : "", pic?(entry.model==="直绘"?"直绘":"对话 "+entry.model):entry.model];
  if(pic){
  detail.push("绘图 "+(entry.drawModel||"旧记录未保存型号"));
  if(entry.chatMs!=null)detail.push("对话 "+sec(entry.chatMs),"绘图含缓存 "+sec(entry.drawMs));
@@ -3939,7 +3956,7 @@ function client(boot) {
 	const historyCard = () => {
 		const items = view.history.slice(0, 8);
 		return card(
-			{ title: "最近请求 · V4", hint: items.length ? "最近 " + items.length + " 条" : "", action: items.length ? linkButton("清除", clearStats) : null },
+			{ title: "最近请求 · V4.1", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
 			items.length ? list(items.map(logRow)) : h("div", { class: "empty" }, h("p", { class: "t" }, "还没有请求"), h("p", {}, "用 Siri、写作工具或视觉智能问一次，这里就会有记录。")),
 		);
 	};
@@ -4425,7 +4442,7 @@ function client(boot) {
 
 	/** 把接口返回的运行信息放进 view，并重画受影响的卡片（不动设置项，不打断正在输入的内容） */
 	function applyRuntime(result) {
-		Object.assign(view, { status: result.status, config: result.config, stats: result.stats, history: result.history });
+		Object.assign(view, { status: result.status, config: result.config, stats: result.stats, stage: result.stage, history: result.history });
 		for (const id of ["hero", "stats", "takeover", "history"]) renderOne(id);
 		chrome.header.replaceChildren(...headerKids());
 	}
@@ -5761,6 +5778,13 @@ function describeImage(bytes) {
 
 return {bytesToBase64,base64ToBytes,randomHex,describeImage};};
 
+function stage(label) {
+ try {
+  const store=globalThis.$persistentStore;
+  if(label===undefined)return store.read("SiriLLMStage41")||"";
+  store.write(label ? new Date().toLocaleTimeString()+" · "+label : "", "SiriLLMStage41");
+ } catch { return ""; }
+}
 const routes=use("constants").PATTERNS;
 const path=String(globalThis.$request?.url||"");
 for(const [kind,entry] of Object.entries({request:"main",image:"serve-image",web:"web",account:"account"})){
