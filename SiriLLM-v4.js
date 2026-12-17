@@ -170,8 +170,8 @@ function run() {
         }
         headers["Content-Length"]=String(payload.byteLength);
         log.info(`返回本地图片 ${id} · ${bytes.length} 字节`);
-		imageStage(id,"已读取 · 提交 HTTP "+status+" · "+payload.byteLength+" 字节 · "+(request.method||"GET"));
- return complete({response:{status,headers,body:request.method==="HEAD"?new ArrayBuffer(0):payload.buffer.slice(payload.byteOffset,payload.byteOffset+payload.byteLength)}});
+		imageStage(id,"已读取 · 提交 Uint8Array HTTP "+status+" · "+payload.byteLength+" 字节 · "+(request.method||"GET"));
+ return complete({response:{status,headers,body:request.method==="HEAD"?new Uint8Array(0):payload}});
 	} catch (error) {
 		imageStage(id,"取图失败 · 读取或返回异常");log.error("图片返回异常");
 		complete({});
@@ -1393,7 +1393,7 @@ const ACTIONS = {
  if(candidates.length!==1)return {ok:false,error:"此记录不可预览"};
  const img=loadImage(candidates[0].cacheId);
  if(!img||!["image/png","image/jpeg","image/webp"].includes(img.mime))return {ok:false,error:"图片已过期或缓存不完整"};
- return {ok:true,mime:img.mime,b64:img.b64};
+ return {ok:true,mime:img.mime,b64:img.b64,url:"https://yabuli-sh-prod.oss-cn-shanghai.aliyuncs.com/yabuli/image-generation/prod/final/siri-llm/"+candidates[0].cacheId+"."+({"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}[img.mime])};
  },
 	state: () => buildView(),
 	save,
@@ -3982,6 +3982,9 @@ function client(boot) {
  const r=await api("preview",{at:entry.previewAt});
  button.disabled=false;button.textContent="收起";
  box.replaceChildren(r.ok?h("img",{src:"data:"+r.mime+";base64,"+r.b64,width:"100%",alt:"本次生成的图片"}):h("p",{class:"err"},r.error));
+ if(r.ok&&r.url){
+ const link=document.createElement("a");link.href=r.url;link.target="_blank";link.rel="noopener noreferrer";link.textContent="直接打开 Siri 图片地址（HTTP 测试）";box.appendChild(link);
+ }
  });
  return [button,box];
  };
@@ -4008,7 +4011,7 @@ function client(boot) {
 	const historyCard = () => {
 		const items = view.history.slice(0, 8);
 		return card(
-			{ title: "最近请求 · V4.4", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
+			{ title: "最近请求 · V4.5", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
 			items.length ? list(items.map(logRow)) : h("div", { class: "empty" }, h("p", { class: "t" }, "还没有请求"), h("p", {}, "用 Siri、写作工具或视觉智能问一次，这里就会有记录。")),
 		);
 	};
@@ -5834,7 +5837,7 @@ function stage(label) {
  try {
   const store=globalThis.$persistentStore;
   if(label===undefined)return store.read("SiriLLMStage41")||"";
-  store.write(label ? new Date().toLocaleTimeString()+" · 请求端 4.4 · "+label : "", "SiriLLMStage41");
+  store.write(label ? new Date().toLocaleTimeString()+" · 请求端 4.5 · "+label : "", "SiriLLMStage41");
  } catch { return ""; }
 }
 const routes=use("constants").PATTERNS;
