@@ -1838,9 +1838,9 @@ async function generateImage(image, prompt, { timeout, policy, cacheSource }) {
   if(size>MAX_IMAGE_BYTES) throw new UpstreamError("图片超过缓存上限");
   if(size>=24 && (raw.indexOf("=")===-1 || raw.indexOf("=")>=raw.length-2)){
    stage("读取图片头 "+Math.ceil(size/1024)+" KB");
-   const header=base64ToBytes(raw.slice(0,4096));
+   const header=base64ToBytes(raw.slice(0,65536));
    const meta=inspectImage(header);
-   if(raw.length<=4096){
+   if(meta.known && (meta.mime !== "image/jpeg" || raw.length<=4096 || (meta.width!==1024 || meta.height!==1024))){
     cacheSource.size=size;
     cacheSource.b64=raw;
     cacheSource.meta=meta;
@@ -1848,6 +1848,7 @@ async function generateImage(image, prompt, { timeout, policy, cacheSource }) {
    }
   }
  }
+ stage("完整图片解码");
  const bytes = result.b64 ? base64ToBytes(result.b64) : await downloadImage(result.url, { timeout: left, policy });
 	if (bytes.length === 0) throw new UpstreamError("上游返回的图片是空的。");
  if(cacheSource && result.b64) cacheSource.b64=result.b64;
@@ -4011,7 +4012,7 @@ function client(boot) {
 	const historyCard = () => {
 		const items = view.history.slice(0, 8);
 		return card(
-			{ title: "最近请求 · V4.8", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
+			{ title: "最近请求 · V4.9", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
 			items.length ? list(items.map(logRow)) : h("div", { class: "empty" }, h("p", { class: "t" }, "还没有请求"), h("p", {}, "用 Siri、写作工具或视觉智能问一次，这里就会有记录。")),
 		);
 	};
@@ -5837,7 +5838,7 @@ function stage(label) {
  try {
   const store=globalThis.$persistentStore;
   if(label===undefined)return store.read("SiriLLMStage41")||"";
-  store.write(label ? new Date().toLocaleTimeString()+" · 请求端 4.8 · "+label : "", "SiriLLMStage41");
+  store.write(label ? new Date().toLocaleTimeString()+" · 请求端 4.9 · "+label : "", "SiriLLMStage41");
  } catch { return ""; }
 }
 const routes=use("constants").PATTERNS;
