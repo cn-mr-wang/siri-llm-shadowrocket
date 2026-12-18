@@ -152,26 +152,16 @@ function run() {
 			log.warn(`本地没有这张图片：${id ?? "地址格式不对"}`);
 			return complete({ response: { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" }, body: NOT_FOUND.buffer } });
 		}
-		const bytes = base64ToBytes(image.b64);
-        const request = globalThis.$request ?? {};
-        const headers = {"Content-Type": image.mime, "Accept-Ranges":"bytes", "Cache-Control":"private, max-age=300"};
-        const range = Object.entries(request.headers ?? {}).find(([k])=>k.toLowerCase()==="range")?.[1];
-        let status=200, payload=bytes;
-        if(range){
-          const m=/^bytes=(\d*)-(\d*)$/.exec(String(range));
-          let start=m?.[1]?Number(m[1]):Math.max(0,bytes.length-Number(m?.[2]));
-          let end=m?.[1]&&m?.[2]?Math.min(Number(m[2]),bytes.length-1):bytes.length-1;
-          if(!m||(!m[1]&&!m[2])||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>end||start>=bytes.length){
-            imageStage(id,"取图失败 · Range 无效");
-            return complete({response:{status:416,headers:{...headers,"Content-Range":"bytes */"+bytes.length,"Content-Length":"0"},body:new ArrayBuffer(0)}});
-          }
-          status=206; payload=bytes.slice(start,end+1);
-          headers["Content-Range"]="bytes "+start+"-"+end+"/"+bytes.length;
-        }
-        headers["Content-Length"]=String(payload.byteLength);
-        log.info(`返回本地图片 ${id} · ${bytes.length} 字节`);
-		imageStage(id,"已读取 · 提交 bodyBytes HTTP "+status+" · "+payload.byteLength+" 字节 · "+(request.method||"GET"));
- return complete({response:{status,headers,bodyBytes:request.method==="HEAD"?new ArrayBuffer(0):payload.buffer.slice(payload.byteOffset,payload.byteOffset+payload.byteLength)}});
+		const request = globalThis.$request ?? {};
+		const encoded = image.b64.replace(/\s/g, "");
+		if ( /[^A-Za-z0-9+/=]/.test(encoded) ||
+			!["image/png", "image/jpeg", "image/webp"].includes(image.mime)) {
+			throw new Error("缓存图片数据格式无效");
+		}
+		const svg = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image width="100%" height="100%" preserveAspectRatio="xMidYMid meet" xlink:href="data:' + image.mime + ';base64,' + encoded + '"/></svg>';
+		const headers = { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+		imageStage(id, "已读取 · 提交 SVG 文本 · " + svg.length + " 字符 · " + (request.method || "GET"));
+		return complete({ response: { status: 200, headers, body: request.method === "HEAD" ? "" : svg } });
 	} catch (error) {
 		imageStage(id,"取图失败 · 读取或返回异常");log.error("图片返回异常");
 		complete({});
@@ -4011,7 +4001,7 @@ function client(boot) {
 	const historyCard = () => {
 		const items = view.history.slice(0, 8);
 		return card(
-			{ title: "最近请求 · V4.12", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
+			{ title: "最近请求 · V4.13", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
 			items.length ? list(items.map(logRow)) : h("div", { class: "empty" }, h("p", { class: "t" }, "还没有请求"), h("p", {}, "用 Siri、写作工具或视觉智能问一次，这里就会有记录。")),
 		);
 	};
@@ -5837,7 +5827,7 @@ function stage(label) {
  try {
   const store=globalThis.$persistentStore;
   if(label===undefined)return store.read("SiriLLMStage41")||"";
-  store.write(label ? new Date().toLocaleTimeString()+" · 请求端 4.12 · "+label : "", "SiriLLMStage41");
+  store.write(label ? new Date().toLocaleTimeString()+" · 请求端 4.13 · "+label : "", "SiriLLMStage41");
  } catch { return ""; }
 }
 const routes=use("constants").PATTERNS;
