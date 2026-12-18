@@ -22,11 +22,22 @@ const r=await ask();console.log(state());assert.deepEqual(calls,[chat,draw]);ass
 const url=r.body.match(/https:[^" ]+?\.png/)[0];const id=state().cacheId;
 const pic=await run(url);assert.equal(pic.status,200);assert(bytes.equals(Buffer.from(pic.body)));assert.match(state().step,/原版 Uint8Array/);
 const link=(await run('https://oauth2-open.qianwen.com/gateway/oauth/banned')).headers.Location;
-const page=await run(link);assert(page.body.includes('最近请求 · V4'));assert(page.body.includes("Shadowrocket"));
+const page=await run(link);assert(page.body.includes('最近请求 · V'));assert(page.body.includes("Shadowrocket"));
 for(const tag of page.body.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)) new vm.Script(tag[1]);
 const api=link.split('?')[0]+'api/state';
 const view=async()=>JSON.parse((await run(api,{},{"X-Siri-Token":link.split('?t=')[1]})).body);
 let stat=await view();assert.equal(stat.history[0].drawModel,draw);assert.equal(stat.history[0].model,chat);
+assert.equal(stat.version,'4.25');assert.equal(stat.history[0].version,stat.version);
+assert.equal(stat.stats.samples,1);
+const currentStage=store.SiriLLMStage41;
+store.SiriLLMStage41='19:22 · 请求端 4.17 · 等待模型';
+assert.match((await view()).stage,/上次请求来自旧版.*4\.17/);
+store.SiriLLMStage41=currentStage;
+assert.match((await view()).stage,/最近状态/);
+const keepState=store.SiriLLM;
+store.SiriLLM=JSON.stringify({...JSON.parse(keepState),images:[]});
+assert.equal((await view()).history[0].previewAt,null);
+store.SiriLLM=keepState;
 const preview=await run(api.replace("api/state","api/preview"),{at:state().t},{"X-Siri-Token":link.split("?t=")[1]});assert.equal(JSON.parse(preview.body).b64,bytes.toString("base64"));assert.equal((await run(api.replace("api/state","api/preview"),{at:state().t})).status,401);
 delete store['SiriLLMImage_'+id+'_1'];assert.equal((await run(url)).status,404);assert.match((await view()).history[0].step,/缓存缺失/);
 for(const prompt of ["帮我画一条狗","直接画图，小企鹅"]){
@@ -58,7 +69,7 @@ assert(png.equals(Buffer.from((await run(localURL)).body)));
 assert.deepEqual(calls,[]);
 broken=true;await ask();assert.equal(state().ok,false);assert.match(state().error,/存储/);
 mode='text';await ask();assert.equal(state().kind,'text');assert(!state().drawModel);
-assert(stages.some(x=>x.includes("请求端 4.24")));assert(peak>60000 && peak<61000);assert(stages.some(x=>x.includes("缓存完成")));assert(page.body.includes("最近请求 · V4.24"));const source=fs.readFileSync(__dirname+'/SiriLLM-v4.js','utf8');
+assert(stages.some(x=>x.includes("请求端 4.25")));assert(peak>60000 && peak<61000);assert(stages.some(x=>x.includes("缓存完成")));assert(page.body.includes("最近请求 · V"));const source=fs.readFileSync(__dirname+'/SiriLLM-v4.js','utf8');
 const exportFile=vm.runInNewContext(source.slice(source.indexOf("const originalFile="),source.indexOf("const previewButton=entry"))+"\noriginalFile",{File,atob});
 for(const [mime,ext,original] of [["image/png","png",png],["image/jpeg","jpg",bytes],["image/webp","webp",bytes]]){
  const input={mime,b64:original.toString('base64')};
