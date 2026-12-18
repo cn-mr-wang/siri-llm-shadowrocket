@@ -20,9 +20,9 @@ const ask=(text="画企鹅")=>run("https://prod-yabuli.qianwen.com/v1/sessions/r
 (async()=>{
 const r=await ask();console.log(state());assert.deepEqual(calls,[chat,draw]);assert.equal(state().drawModel,draw);assert(state().ok);assert.equal(state().size,bytes.length);
 const url=r.body.match(/https:[^" ]+?\.png/)[0];const id=state().cacheId;
-const pic=await run(url);assert.equal(pic.status,200);assert(bytes.equals(Buffer.from(pic.body)));assert.match(state().step,/已读取/);
-assert.equal(Object.prototype.toString.call(pic.body),"[object ArrayBuffer]");
-const partial=await run(url,undefined,{Range:"bytes=4-13"});assert.equal(partial.status,206);assert(bytes.subarray(4,14).equals(Buffer.from(partial.body)));
+const pic=await run(url);assert.equal(pic.status,200);assert(bytes.equals(Buffer.from(pic.bodyBytes)));assert.match(state().step,/已读取/);
+assert.equal(Object.prototype.toString.call(pic.bodyBytes),"[object ArrayBuffer]");
+const partial=await run(url,undefined,{Range:"bytes=4-13"});assert.equal(partial.status,206);assert(bytes.subarray(4,14).equals(Buffer.from(partial.bodyBytes)));
 const link=(await run('https://oauth2-open.qianwen.com/gateway/oauth/banned')).headers.Location;
 const page=await run(link);assert(page.body.includes('最近请求 · V4'));assert(page.body.includes("Shadowrocket"));
 for(const tag of page.body.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)) new vm.Script(tag[1]);
@@ -36,5 +36,5 @@ for(const prompt of ["帮我画一条狗","直接画图，小企鹅"]){
 }
 broken=true;await ask();assert.equal(state().ok,false);assert.match(state().error,/存储/);
 mode='text';await ask();assert.equal(state().kind,'text');assert(!state().drawModel);
-assert(stages.some(x=>x.includes("请求端 4.11")));assert(peak>60000 && peak<61000);assert(stages.some(x=>x.includes("缓存完成")));assert(page.body.includes("最近请求 · V4.11"));console.log("PASS",peak)
+assert(stages.some(x=>x.includes("请求端 4.12")));assert(peak>60000 && peak<61000);assert(stages.some(x=>x.includes("缓存完成")));assert(page.body.includes("最近请求 · V4.12"));console.log("PASS",peak)
 })().catch(e=>{console.error(e);process.exitCode=1})
