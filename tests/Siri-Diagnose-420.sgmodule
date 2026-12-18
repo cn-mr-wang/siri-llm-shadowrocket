@@ -1,0 +1,12 @@
+#!name=Siri Image Diagnostics 4.20
+#!desc=仅测试本地图片响应，不调用模型。Safari 打开 https://yabuli-sh-prod.oss-cn-shanghai.aliyuncs.com/siri-llm-test/index
+[Map Local]
+^https:\/\/yabuli-sh-prod\.oss-cn-shanghai\.aliyuncs\.com\/siri-llm-test\/static(?:\?.*)?$ data-type=base64 data="iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeElEQVR4nO3PQQkAMAzAwEqqf3ObiD2OQSACLnN2v264oAEtaEALGtCCBrSgAS1oQAsa0IIGtKABLWhACxrQgga0oAEtaEALGtCCBrSgAS1oQAsa0IIGtKABLWhACxrQgga0oAEtaEALGtCCBrSgAS1oQAsa0ILHLiV28Tx6mN6LAAAAAElFTkSuQmCC" header="Content-Type:image/png|Cache-Control:no-store" status-code=200
+
+[Script]
+Diag420.text = type=http-request, pattern=^https:\/\/yabuli-sh-prod\.oss-cn-shanghai\.aliyuncs\.com\/siri-llm-test\/(?:index|svg|plain)(?:\?.*)?$, timeout=6, script-path=https://raw.githubusercontent.com/cn-mr-wang/siri-llm-shadowrocket/cb5dd8667327023ec56ddbcbcdfce8f52f365e63/tests/diagnose-420.js
+Diag420.bin = type=http-request, pattern=^https:\/\/yabuli-sh-prod\.oss-cn-shanghai\.aliyuncs\.com\/siri-llm-test\/(?:u8|buffer|array|bytes|b64)(?:\?.*)?$, binary-body-mode=1, timeout=6, script-path=https://raw.githubusercontent.com/cn-mr-wang/siri-llm-shadowrocket/cb5dd8667327023ec56ddbcbcdfce8f52f365e63/tests/diagnose-420.js
+Diag420.web = type=http-request, pattern=^https:\/\/yabuli-sh-prod\.oss-cn-shanghai\.aliyuncs\.com\/siri-llm-test\/web(?:\?.*)?$, binary-body-mode=1, engine=webview, timeout=6, script-path=https://raw.githubusercontent.com/cn-mr-wang/siri-llm-shadowrocket/cb5dd8667327023ec56ddbcbcdfce8f52f365e63/tests/diagnose-420.js
+
+[MITM]
+hostname = %APPEND% yabuli-sh-prod.oss-cn-shanghai.aliyuncs.com
