@@ -25,6 +25,7 @@
 
 
 (()=>{"use strict";
+const VERSION="4.25";
 const factory={},cache={};
 function use(k){if(!cache[k])cache[k]=factory[k]();return cache[k]}
 factory["web"]=()=>{
@@ -995,7 +996,7 @@ const pushHistory = (history, entry) => [entry, ...(Array.isArray(history) ? his
  */
 function recordRequest(result) {
 	const state = readState();
-	const entry = { ...result, t: Date.now(), error: result.error?.slice(0, 200) };
+	const entry = { ...result, version: VERSION, t: Date.now(), error: result.error?.slice(0, 200) };
 	patchState({
 		ok: (state.ok ?? 0) + (result.ok ? 1 : 0),
 		fail: (state.fail ?? 0) + (result.ok ? 0 : 1),
@@ -1010,7 +1011,7 @@ function recordRequest(result) {
  */
 function recordPass(feature) {
 	const state = readState();
-	patchState({ passed: (state.passed ?? 0) + 1, history: pushHistory(state.history, { pass: true, feature, t: Date.now() }) });
+	patchState({ passed: (state.passed ?? 0) + 1, history: pushHistory(state.history, { pass: true, version: VERSION, feature, t: Date.now() }) });
 }
 
 /**
@@ -1123,8 +1124,7 @@ const { DEFAULT_VISION_PROMPT }=use("vision");
 /** 各个操作最多等多少秒。浏览器等不到数据超过一分钟就会放弃，所以都要比 60 小 */
 const WAIT = { test: 50, models: 15, draw: 55, balance: 8 };
 const DRAW_PROMPT = "a baby penguin on an ice floe, flat illustration";
-/** 版本号：打包时由 esbuild 换成 package.json 里的值（见 bundle-options.mjs）；直接运行源码（测试、本地预览）时没有，面板里显示「开发版」 */
-const VERSION="4.0";
+
 
 /** 请求有问题（令牌不对、内容不合规矩）。message 直接给用户看，status 是 HTTP 状态码 */
 class ApiError extends Error {
@@ -1214,7 +1214,8 @@ function buildView() {
 	const balance = cfg.ok ? cachedBalance(cfg) : undefined;
 	const test = state.test?.provider === cfg.provider && state.test?.model === cfg.model ? state.test : null;
 	const records = Array.isArray(state.history) ? state.history : [];
-	const finished = records.filter(entry => entry.ok === true && typeof entry.ms === "number");
+	const retained=new Set((Array.isArray(state.images)?state.images:[]).map(x=>typeof x==="string"?x:x?.id));
+ const finished = records.filter(entry => entry.ok === true && typeof entry.ms === "number");
 	const total = (state.ok ?? 0) + (state.fail ?? 0);
 	const stats = {
 		ok: state.ok ?? 0,
@@ -1222,6 +1223,7 @@ function buildView() {
 		passed: state.passed ?? 0,
 		total,
 		rate: total ? Math.round(((state.ok ?? 0) / total) * 100) : null,
+		samples:finished.length,
 		average: finished.length ? `${(finished.reduce((sum, entry) => sum + entry.ms, 0) / finished.length / 1000).toFixed(1)} 秒` : "",
 	};
 	return {
@@ -1239,7 +1241,7 @@ function buildView() {
 		templates: TEMPLATES,
 		features,
 		stats,
-		stage: stage(), history: records.map(describeEntry),
+		stage: stage(), history: records.map(entry=>{const row=describeEntry(entry); if(row.previewAt && Array.isArray(state.images) && !retained.has(entry.cacheId)){row.previewAt=null;row.step="原图缓存已轮换"} return row}),
 		config: summarize(cfg, resolveImageConfig(args)),
 		status: {
 			test: test ? describeTest(test) : "",
@@ -3555,6 +3557,7 @@ async function runPanel() {
  */
 const describeEntry = entry => ({
  previewAt:entry.cacheId && entry.ok ? entry.t : null,drawModel:entry.drawModel,step:entry.step,chatMs:entry.chatMs,drawMs:entry.drawMs,size:entry.size,w:entry.w,h:entry.h,mime:entry.mime,
+	version:entry.version,
 	when: stamp(entry.t),
 	feature: entry.feature ?? "chat",
 	pass: entry.pass === true,
@@ -3942,10 +3945,10 @@ function client(boot) {
 		if (status.balanceSupported) rows.push(row(label("余额"), h("span", { class: "value" }, ui.balanceBusy ? "查询中……" : status.balance || "查不到"), linkButton("刷新", refreshBalance)));
 		rows.push(staticRow("设置页账号名", status.accountName));
 		rows.push(staticRow("绘图", config.image ? (config.image.ok ? config.image.label + SEP + config.image.model : config.image.error) : "未启用", config.image && !config.image.ok ? "bad" : ""));
-		if (status.test) rows.push(staticRow("最近测试", status.test, status.testOk ? "good" : "bad"));
+		if (status.test) rows.push(staticRow("上次对话测试", status.test, status.testOk ? "good" : "bad"));
 		return card(
 			{},
-			h("div", { class: "hero" }, modelChip(item, config), grow(h("p", { class: "eyebrow" }, config.label || "还没选好服务商"), h("p", { class: "big" }, config.model || "没有模型")), badge(config.ok ? "已就绪" : "未配置", config.ok ? "good" : "bad")),
+			h("div", { class: "hero" }, modelChip(item, config), grow(h("p", { class: "eyebrow" }, config.label || "还没选好服务商"), h("p", { class: "big" }, config.model || "没有模型")), badge(config.ok ? "已配置" : "未配置", config.ok ? "good" : "bad")),
 			config.ok ? null : h("div", { class: "banner bad" }, icon("alert", 18), h("span", {}, config.error)),
 			list(rows),
 			actionRow(button({ text: "测试连接", primary: true, busy: ui.testBusy, onclick: runTest }), button({ text: "模型设置", onclick: () => go("models") })),
@@ -3959,14 +3962,14 @@ function client(boot) {
 		const { stats, status } = view;
 		const rate = stats.rate;
 		return card(
-			{ title: "数据" },
+			{ title: "数据", hint:"成功率统计脚本处理结果，不代表 Siri 已展示。放行请求单独计数。" },
 			h(
 				"div",
 				{ class: "stats" },
-				tile("处理成功率", rate === null ? "—" : rate + "%", stats.total ? "成功 " + stats.ok + " 次" + SEP + "失败 " + stats.fail + " 次" : "还没有请求", rate === null ? null : meter(rate, rate >= 90 ? "good" : rate >= 60 ? "warn" : "bad")),
-				tile("请求", String(stats.total), "原样交给千问 " + stats.passed + " 次"),
-				tile("余额", status.balance || "—", status.balanceSupported ? "在上面可以刷新" : "这家服务商查不了"),
-				tile("平均耗时", stats.average || "—", "最近成功的请求"),
+				tile("处理成功率", rate === null ? "—" : rate + "%", stats.total ? "成功 " + stats.ok + " 次" + SEP + "失败 " + stats.fail + " 次" : "暂无处理记录", rate === null ? null : meter(rate, rate >= 90 ? "good" : rate >= 60 ? "warn" : "bad")),
+				tile("已处理请求", String(stats.total), "原样交给千问 " + stats.passed + " 次"),
+				tile("余额", status.balance || "—", status.balanceSupported ? "在上面可以刷新" : "暂不支持余额查询"),
+				tile("平均耗时", stats.average || "—", stats.samples?"记录中 "+stats.samples+" 次成功请求":"暂无成功记录"),
 			),
 		);
 	};
@@ -4026,9 +4029,11 @@ const previewButton=entry=>{
  const tone = bad?"bad":entry.pass ? "muted" : entry.ok ? "good" : "bad";
 		const name = featureName(entry.feature) + (entry.kind === "image" ? SEP + "绘图" : "");
 		const detail = entry.pass ? [entry.when, "原样交给千问"] : [entry.when, entry.seconds, entry.chars ? entry.chars + " 字" : "", pic?(entry.model==="直绘"?"直绘":"对话 "+entry.model):entry.model];
+ if(entry.version && entry.version!==view.version)detail.push("历史版本 V"+entry.version);
  if(pic){
  detail.push("绘图 "+(entry.drawModel||"旧记录未保存型号"));
- if(entry.chatMs!=null)detail.push("对话 "+sec(entry.chatMs),"绘图含缓存 "+sec(entry.drawMs));
+ if(entry.chatMs!=null && entry.model!=="直绘")detail.push("对话 "+sec(entry.chatMs));
+ if(entry.drawMs!=null)detail.push("绘图含缓存 "+sec(entry.drawMs));
  if(entry.size)detail.push(entry.w+"×"+entry.h,entry.mime,Math.ceil(entry.size/1024)+" KB");
  if(entry.step)detail.push(entry.step);
  }
@@ -4042,9 +4047,9 @@ const previewButton=entry=>{
 	};
 
 	const historyCard = () => {
-		const items = view.history.slice(0, 8);
+		const items = view.history;
 		return card(
-			{ title: "最近请求 · V4.24", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
+			{ title: "最近请求 · V"+view.version, hint: view.stage || "", action: linkButton("刷新", async()=>{if(await reloadStatus())toast("记录已更新");else toast("刷新失败，请重新打开面板","bad")}) },
 			items.length ? list(items.map(logRow)) : h("div", { class: "empty" }, h("p", { class: "t" }, "还没有请求"), h("p", {}, "用 Siri、写作工具或视觉智能问一次，这里就会有记录。")),
 		);
 	};
@@ -4339,7 +4344,7 @@ const previewButton=entry=>{
 		);
 	};
 
-	const aboutCard = () => card({ title: "关于" }, list([staticRow("版本", view.version || "开发版"), staticRow("运行位置", "你的手机（" + tool + " 本地）")]), foot("接管的请求在手机本地处理，不会发给千问。\n只有你选的模型服务商会收到问题。"));
+	const aboutCard = () => card({ title: "关于" }, list([staticRow("版本", view.version || "开发版"), staticRow("运行位置", "你的手机（" + tool + " 本地）")]), foot("脚本在本机运行，接管的内容会发送给配置的模型服务商或中转。放行的请求由千问处理。"));
 
 	// ---------- 外观 ----------
 
@@ -4397,7 +4402,7 @@ const previewButton=entry=>{
 	const statusPill = () => {
 		if (!view.config.ok) return { text: "未配置", tone: "bad" };
 		const off = view.features.filter(item => !item.enabled).length;
-		if (off === 0) return { text: "运行中", tone: "good" };
+		if (off === 0) return { text: "已启用", tone: "good" };
 		return { text: off === view.features.length ? "已全部关闭" : "部分已关闭", tone: "warn" };
 	};
 
@@ -4537,7 +4542,9 @@ const previewButton=entry=>{
 
 	async function reloadStatus() {
 		const result = await api("state");
-		if (result.ok && view) applyRuntime(result);
+		if (!result.ok || !view)return false;
+		if(result.version!==view.version)return false;
+		applyRuntime(result);return true;
 	}
 
 	async function refreshBalance() {
@@ -4578,7 +4585,7 @@ const previewButton=entry=>{
 	}
 
 	async function clearStats() {
-		if (!(await ask("清除统计", "清除累计次数、请求记录、最近一次请求和测试结果？", { confirm: "清除" }))) return;
+		if (!(await ask("清除统计", "将清除统计和测试记录，原图下载入口也会消失。请先保存需要的图片。继续清除吗？", { confirm: "清除" }))) return;
 		const result = await api("clear-stats");
 		if (!result.ok) return toast(result.error, "bad");
 		ui.testResult = null;
@@ -5869,8 +5876,15 @@ return {bytesToBase64,base64ToBytes,randomHex,describeImage};};
 function stage(label) {
  try {
   const store=globalThis.$persistentStore;
-  if(label===undefined)return store.read("SiriLLMStage41")||"";
-  store.write(label ? new Date().toLocaleTimeString()+" · 请求端 4.24 · "+label : "", "SiriLLMStage41");
+  if(label===undefined){
+   const raw=store.read("SiriLLMStage41")||"";
+   if(!raw)return "";
+   const match=raw.match(/请求端 (\d+(?:\.\d+)+) · /);
+   if(!match)return "历史状态（版本未知） · "+raw;
+   if(match[1]!==VERSION)return "上次请求来自旧版 V"+match[1]+"。请发起新请求后刷新，若版本仍不一致，请检查重复模块。";
+   return "最近状态 · "+raw.replace(match[0],"");
+  }
+  store.write(label ? new Date().toLocaleString()+" · 请求端 "+VERSION+" · "+label : "", "SiriLLMStage41");
  } catch { return ""; }
 }
 const routes=use("constants").PATTERNS;
