@@ -58,5 +58,16 @@ assert(png.equals(Buffer.from((await run(localURL)).body)));
 assert.deepEqual(calls,[]);
 broken=true;await ask();assert.equal(state().ok,false);assert.match(state().error,/存储/);
 mode='text';await ask();assert.equal(state().kind,'text');assert(!state().drawModel);
-assert(stages.some(x=>x.includes("请求端 4.17")));assert(peak>60000 && peak<61000);assert(stages.some(x=>x.includes("缓存完成")));assert(page.body.includes("最近请求 · V4.17"));console.log("PASS",peak)
+assert(stages.some(x=>x.includes("请求端 4.24")));assert(peak>60000 && peak<61000);assert(stages.some(x=>x.includes("缓存完成")));assert(page.body.includes("最近请求 · V4.24"));const source=fs.readFileSync(__dirname+'/SiriLLM-v4.js','utf8');
+const exportFile=vm.runInNewContext(source.slice(source.indexOf("const originalFile="),source.indexOf("const previewButton=entry"))+"\noriginalFile",{File,atob});
+for(const [mime,ext,original] of [["image/png","png",png],["image/jpeg","jpg",bytes],["image/webp","webp",bytes]]){
+ const input={mime,b64:original.toString('base64')};
+ const file=exportFile(input,{previewAt:123,size:original.length});
+ assert.equal(file.type,mime);
+ assert.equal(file.name,"Siri-123."+ext);
+ assert.deepEqual(Buffer.from(await file.arrayBuffer()),original);
+ assert.throws(()=>exportFile(input,{size:original.length+1}));
+}
+assert.throws(()=>exportFile({mime:"text/html",b64:"AAAA"},{}));
+console.log("PASS",peak)
 })().catch(e=>{console.error(e);process.exitCode=1})
