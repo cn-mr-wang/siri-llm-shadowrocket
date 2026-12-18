@@ -1,0 +1,8 @@
+#!name=Siri Image Diagnostics 4.21
+#!desc=仅测试图片字节，不调用模型。Safari 打开 https://yabuli-sh-prod.oss-cn-shanghai.aliyuncs.com/siri-llm-test421/index
+[Script]
+Diag421.text = type=http-request, pattern=^https:\/\/yabuli-sh-prod\.oss-cn-shanghai\.aliyuncs\.com\/siri-llm-test421\/(?:index|svg|latin|raw|encoded|field|data|bmp)(?:\?.*)?$, timeout=6, script-path=https://raw.githubusercontent.com/cn-mr-wang/siri-llm-shadowrocket/8a53e884e008131d86d96d3b42ad55da3e9234ad/tests/diagnose-421.js
+Diag421.bin = type=http-request, pattern=^https:\/\/yabuli-sh-prod\.oss-cn-shanghai\.aliyuncs\.com\/siri-llm-test421\/(?:direct|binary)(?:\?.*)?$, binary-mode=true, timeout=6, script-path=https://raw.githubusercontent.com/cn-mr-wang/siri-llm-shadowrocket/8a53e884e008131d86d96d3b42ad55da3e9234ad/tests/diagnose-421.js
+
+[MITM]
+hostname = %APPEND% yabuli-sh-prod.oss-cn-shanghai.aliyuncs.com
