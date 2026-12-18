@@ -27,7 +27,7 @@ for(const tag of page.body.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)) new v
 const api=link.split('?')[0]+'api/state';
 const view=async()=>JSON.parse((await run(api,{},{"X-Siri-Token":link.split('?t=')[1]})).body);
 let stat=await view();assert.equal(stat.history[0].drawModel,draw);assert.equal(stat.history[0].model,chat);
-assert.equal(stat.version,'4.25');assert.equal(stat.history[0].version,stat.version);
+assert.equal(stat.version,'4.26');assert.equal(stat.history[0].version,stat.version);
 assert.equal(stat.stats.samples,1);
 const currentStage=store.SiriLLMStage41;
 store.SiriLLMStage41='19:22 · 请求端 4.17 · 等待模型';
@@ -69,7 +69,7 @@ assert(png.equals(Buffer.from((await run(localURL)).body)));
 assert.deepEqual(calls,[]);
 broken=true;await ask();assert.equal(state().ok,false);assert.match(state().error,/存储/);
 mode='text';await ask();assert.equal(state().kind,'text');assert(!state().drawModel);
-assert(stages.some(x=>x.includes("请求端 4.25")));assert(peak>60000 && peak<61000);assert(stages.some(x=>x.includes("缓存完成")));assert(page.body.includes("最近请求 · V"));const source=fs.readFileSync(__dirname+'/SiriLLM-v4.js','utf8');
+assert(stages.some(x=>x.includes("请求端 4.26")));assert(peak>60000 && peak<61000);assert(stages.some(x=>x.includes("缓存完成")));assert(page.body.includes("最近请求 · V"));const source=fs.readFileSync(__dirname+'/SiriLLM-v4.js','utf8');
 const exportFile=vm.runInNewContext(source.slice(source.indexOf("const originalFile="),source.indexOf("const previewButton=entry"))+"\noriginalFile",{File,atob});
 for(const [mime,ext,original] of [["image/png","png",png],["image/jpeg","jpg",bytes],["image/webp","webp",bytes]]){
  const input={mime,b64:original.toString('base64')};
@@ -80,5 +80,77 @@ for(const [mime,ext,original] of [["image/png","png",png],["image/jpeg","jpg",by
  assert.throws(()=>exportFile(input,{size:original.length+1}));
 }
 assert.throws(()=>exportFile({mime:"text/html",b64:"AAAA"},{}));
+broken=false;
+const call=async(action,body)=>JSON.parse((await run(api.replace("api/state","api/"+action),body,{"X-Siri-Token":link.split("?t=")[1]})).body);
+const clean=(scope,params={})=>call("cache-manage",{scope,...params});
+assert.equal((await run(api.replace("api/state","api/cache-manage"),{scope:"all"})).status,401);
+// Exercise panel actions with an in-memory DOM, no network or actual download.
+const controls=[];
+let downloaded;
+function h(tag,props,...kids){
+ const node={...props,childNodes:kids,replaceChildren(...next){this.childNodes=next},remove(){},click(){}};
+ if(props?.onclick)controls.push({text:kids[0],click:props.onclick});
+ return node;
+}
+const env={view:await view(),api:call,File,atob,ui:{},ask:async()=>true,toast(){},renderOne(){},applyRuntime(v){env.view=v},
+ navigator:{},document:{body:{append(){}}},URL:{createObjectURL(f){downloaded=f;return 'blob:mock'}},setTimeout(){},
+ h,SEP:' · ',linkButton:(text,onclick)=>h('button',{onclick},text),button:({text,onclick})=>h('button',{onclick},text)};
+for(const name of ['foot','row','label','grow','card','list','staticRow','actionRow'])env[name]=(...kids)=>h(name,{},...kids);
+const panel=source.slice(source.indexOf('const originalFile='),source.indexOf('const logRow = entry'))+
+ source.slice(source.indexOf('const space=n=>'),source.indexOf('const maintenanceCard ='))+
+ ';galleryCard();cacheCard();retentionCard();';
+vm.runInNewContext(panel,env);
+const press=async text=>controls.find(c=>c.text===text).click();
+await press('清除请求记录');
+assert.equal(env.view.history.length,0);
+await press('查看与保存原图');
+await press('下载原图');
+assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),png);
+
+const old=JSON.parse(store.SiriLLM);
+const latestID=old.images.at(-1).id;
+old.images=old.images.map(({id,n})=>({id,n}));
+store.SiriLLM=JSON.stringify(old);
+store.SiriLLMSessions=JSON.stringify({demo:{t:Date.now(),messages:[]}});
+store.SiriLLMSettings=JSON.stringify({GeminiKey:"mock-secret",GeminiModel:chat});
+const settingsBefore=store.SiriLLMSettings;
+const cache=(await view()).localCache;
+assert.equal(cache.gallery[0].id,latestID);
+assert.equal(cache.sessions,1);
+assert(cache.total>cache.bytes&&cache.bytes>0);
+assert.equal((await clean("policy",{count:0,days:0,mb:12})).ok,false);
+assert.equal((await clean("logs")).history.length,0);
+assert.equal((await view()).localCache.sessions,1);
+assert.equal((await call("preview",{id:latestID})).b64,png.toString('base64'));
+assert.equal((await clean("memory")).localCache.sessions,0);
+assert.equal((await view()).localCache.gallery.length,cache.gallery.length);
+assert.equal((await clean("policy",{count:1,days:1,mb:12})).localCache.gallery.length,1);
+assert(store['SiriLLMImage_'+latestID]);
+const aged=JSON.parse(store.SiriLLM);
+aged.images[0].t-=2*86400000;store.SiriLLM=JSON.stringify(aged);
+assert.equal((await view()).localCache.gallery.length,0);
+assert.equal(store['SiriLLMImage_'+latestID],"");
+await ask("测试本地图片");
+const again=state().cacheId;
+assert.equal((await clean("one",{id:again})).localCache.gallery.length,0);
+assert.equal((await call("preview",{id:again})).ok,false);
+await ask("测试本地图片");
+assert.equal((await clean("images")).localCache.gallery.length,0);
+assert((await view()).history.length);
+await ask("测试本地图片");
+store.SiriLLMSessions='{"demo":{}}';
+store.SiriLLM=JSON.stringify({...JSON.parse(store.SiriLLM),balance:{text:"test"}});
+const cleared=await clean("all");
+assert.equal(cleared.history.length+cleared.localCache.sessions+cleared.localCache.gallery.length,0);
+assert.equal(JSON.parse(store.SiriLLM).balance,undefined);
+assert.equal(cleared.localCache.policy.count,1);
+assert.equal(store.SiriLLMSettings,settingsBefore);
+assert(!Object.keys(store).some(k=>k.startsWith("SiriLLMImage_")&&store[k]));
+// Simulate a full gallery using the stored encoded lengths.
+const fake=["a","b"].map(v=>({id:v.repeat(32),n:1,bytes:7*1048576,t:Date.now()}));
+store.SiriLLM=JSON.stringify({...JSON.parse(store.SiriLLM),images:fake,retention:{count:5,days:0,mb:12}});
+for(const item of fake)store["SiriLLMImage_"+item.id]="{}";
+assert.deepEqual((await view()).localCache.gallery.map(x=>x.id),[fake[1].id]);
+assert(!store["SiriLLMImage_"+fake[0].id]);
 console.log("PASS",peak)
 })().catch(e=>{console.error(e);process.exitCode=1})
