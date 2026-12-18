@@ -170,8 +170,8 @@ function run() {
         }
         headers["Content-Length"]=String(payload.byteLength);
         log.info(`返回本地图片 ${id} · ${bytes.length} 字节`);
-		imageStage(id,"已读取 · 提交 Uint8Array HTTP "+status+" · "+payload.byteLength+" 字节 · "+(request.method||"GET"));
- return complete({response:{status,headers,body:request.method==="HEAD"?new Uint8Array(0):payload}});
+		imageStage(id,"已读取 · 提交 ArrayBuffer HTTP "+status+" · "+payload.byteLength+" 字节 · "+(request.method||"GET"));
+ return complete({response:{status,headers,body:request.method==="HEAD"?new ArrayBuffer(0):payload.buffer.slice(payload.byteOffset,payload.byteOffset+payload.byteLength)}});
 	} catch (error) {
 		imageStage(id,"取图失败 · 读取或返回异常");log.error("图片返回异常");
 		complete({});
@@ -4011,7 +4011,7 @@ function client(boot) {
 	const historyCard = () => {
 		const items = view.history.slice(0, 8);
 		return card(
-			{ title: "最近请求 · V4.10", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
+			{ title: "最近请求 · V4.11", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
 			items.length ? list(items.map(logRow)) : h("div", { class: "empty" }, h("p", { class: "t" }, "还没有请求"), h("p", {}, "用 Siri、写作工具或视觉智能问一次，这里就会有记录。")),
 		);
 	};
@@ -5837,7 +5837,7 @@ function stage(label) {
  try {
   const store=globalThis.$persistentStore;
   if(label===undefined)return store.read("SiriLLMStage41")||"";
-  store.write(label ? new Date().toLocaleTimeString()+" · 请求端 4.10 · "+label : "", "SiriLLMStage41");
+  store.write(label ? new Date().toLocaleTimeString()+" · 请求端 4.11 · "+label : "", "SiriLLMStage41");
  } catch { return ""; }
 }
 const routes=use("constants").PATTERNS;
