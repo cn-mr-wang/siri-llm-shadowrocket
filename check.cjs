@@ -39,7 +39,16 @@ assert(probe.body.includes("image_generator_image"));
 assert(probe.body.includes("https://raw.githubusercontent.com/github/explore/main/topics/python/python.png"));
 assert.equal(state().cacheId,undefined);
 assert.equal(state().ok,true);
+const inline=await ask("测试内嵌图片");
+assert.deepEqual(calls,[]);
+assert.equal(state().drawModel,"内嵌图片测试");
+assert.equal(state().ok,true);
+assert(!inline.body.includes("raw.githubusercontent.com"));
+const png=Buffer.from(inline.body.match(/data:image\/png;base64,([a-zA-Z0-9+/=]+)/)[1],"base64");
+assert.equal(png.readUInt32BE(16),288);
+assert.equal(png.readUInt32BE(20),288);
+assert.equal(png.subarray(-8,-4).toString(),"IEND");
 broken=true;await ask();assert.equal(state().ok,false);assert.match(state().error,/存储/);
 mode='text';await ask();assert.equal(state().kind,'text');assert(!state().drawModel);
-assert(stages.some(x=>x.includes("请求端 4.15")));assert(peak>60000 && peak<61000);assert(stages.some(x=>x.includes("缓存完成")));assert(page.body.includes("最近请求 · V4.15"));console.log("PASS",peak)
+assert(stages.some(x=>x.includes("请求端 4.16")));assert(peak>60000 && peak<61000);assert(stages.some(x=>x.includes("缓存完成")));assert(page.body.includes("最近请求 · V4.16"));console.log("PASS",peak)
 })().catch(e=>{console.error(e);process.exitCode=1})
