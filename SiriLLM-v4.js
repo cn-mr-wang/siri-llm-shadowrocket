@@ -2991,6 +2991,17 @@ async function see(cfg, messages, started) {
 async function converse(cfg, messages, started) {
  const left = () => secondsLeft(started, cfg.timeout);
  const last = messages.findLast(m=>m.role==="user");
+ if (last?.parts.length === 1 && last.parts[0].type === "text" &&
+     /^(?:Siri[，,\s]*)?测试公网图片[。！!？?]?$/i.test(userText(messages))) {
+  stage("构造公网图片测试");
+  return {
+   ok: true, kind: "image", publicTest: true, text: "公网图片测试，预期显示蓝黄色的 Python 标志。",
+   image: {
+    url: "https://raw.githubusercontent.com/github/explore/main/topics/python/python.png",
+    width: 288, height: 288, mime: "image/png", prompt: "Python logo"
+   }
+  };
+ }
  if(cfg.image?.ok && last?.parts.length===1 && last.parts[0].type==="text" && !/[\r\n]/.test(last.parts[0].text)){
   const match = userText(messages).match(/^(?:Siri[，,\s]*)?(?:请)?(?:帮我画(?=一只|一条|一张|一幅|一个)|直接画图[，,：:\s]+)(.+)$/i);
   if(match && match[1].trim() && !/[?？]$/.test(match[1])){
@@ -3086,7 +3097,7 @@ async function run() {
 		if(outcome.image) stage("保存会话");
   const ms = Date.now() - started;
 		
-		log.info(`${outcome.kind === "image" ? "绘图" : ACTION[feature]} ${cfg.label ?? "-"} ${outcome.direct?"直绘":cfg.model ?? "-"}${outcome.kind==="image"&&cfg.image?.model ? " → "+cfg.image.model : ""} ${outcome.ok ? (outcome.image?"已生成":"成功") : `失败：${outcome.error}`} · ${ms} 毫秒 · ${outcome.text.length} 字`);
+		if(outcome.publicTest) log.info("公网图片测试"); else log.info(`${outcome.kind === "image" ? "绘图" : ACTION[feature]} ${cfg.label ?? "-"} ${outcome.direct?"直绘":cfg.model ?? "-"}${outcome.kind==="image"&&cfg.image?.model ? " → "+cfg.image.model : ""} ${outcome.ok ? (outcome.image?"已生成":"成功") : `失败：${outcome.error}`} · ${ms} 毫秒 · ${outcome.text.length} 字`);
 
 		if (outcome.ok) {
 			// 模型看不见照片就不存：存了也用不上，还占着本地存储
@@ -3096,17 +3107,17 @@ async function run() {
 
 		const continueUrl = cfg.site || FALLBACK_SITE;
 		const pic=outcome.image;
- const info={kind:outcome.kind,feature,provider:cfg.provider,label:cfg.label,model:outcome.direct?"直绘":cfg.model,ms,chars:outcome.text.length,
- ...(outcome.kind==="image"?{drawModel:cfg.image?.model,chatMs:outcome.chatMs,drawMs:outcome.drawMs,cacheId:pic?.cacheId,
+ const info={kind:outcome.kind,feature,provider:cfg.provider,label:cfg.label,model:outcome.publicTest?"测试":outcome.direct?"直绘":cfg.model,ms,chars:outcome.text.length,
+ ...(outcome.kind==="image"?{drawModel:outcome.publicTest?"公网图片测试":cfg.image?.model,chatMs:outcome.chatMs,drawMs:outcome.drawMs,cacheId:pic?.cacheId,
  size:pic?.size,mime:pic?.mime,w:pic?.width,h:pic?.height}: {})};
  const note=extra=>{try{recordRequest({...info,...extra})}catch{log.warn("记录不可用")}};
  let body;
  stage("组装响应");
  try{body=buildBody({mode,feature,contentKey,outcome,messages,continueUrl,session});
- if(pic && !body.includes(pic.cacheId))throw Error("图片引用缺失");
+ if(pic && !body.includes(pic.url))throw Error("图片引用缺失");
  }catch(err){note({ok:false,error:"响应构造失败"});throw err}
  stage(outcome.ok?(pic?"图片响应已构造":"文字响应已构造"):"模型或缓存失败");
- note({ok:outcome.ok,error:outcome.error,step:pic?"已缓存 · 等待取图":undefined});
+ note({ok:outcome.ok,error:outcome.error,step:outcome.publicTest?"公网图片响应已构造":pic?"已缓存 · 等待取图":undefined});
 		finish({ response: { status: 200, headers: SSE_HEADERS, body } });
 	} catch (error) {
 		stage("脚本异常"); log.error(reasonOf(error));
@@ -3987,14 +3998,14 @@ function client(boot) {
 			{ class: "row log" },
 			chip(FEATURE_ICON[entry.feature] || "message", tone),
 			grow(h("p", { class: "l1" }, name), h("p", { class: "l2" }, detail.filter(Boolean).join(SEP)), entry.previewAt ? previewButton(entry):null, entry.error ? h("p", { class: "err" }, entry.error) : null),
-			badge(entry.pass?"放行":bad?"取图失败":!entry.ok?"失败":pic?(entry.drawModel?"已生成":"旧记录"):"成功", tone),
+			badge(entry.pass?"放行":bad?"取图失败":!entry.ok?"失败":pic?(entry.drawModel==="公网图片测试"?"已构造":entry.drawModel?"已生成":"旧记录"):"成功", tone),
 		);
 	};
 
 	const historyCard = () => {
 		const items = view.history.slice(0, 8);
 		return card(
-			{ title: "最近请求 · V4.14", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
+			{ title: "最近请求 · V4.15", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
 			items.length ? list(items.map(logRow)) : h("div", { class: "empty" }, h("p", { class: "t" }, "还没有请求"), h("p", {}, "用 Siri、写作工具或视觉智能问一次，这里就会有记录。")),
 		);
 	};
@@ -5820,7 +5831,7 @@ function stage(label) {
  try {
   const store=globalThis.$persistentStore;
   if(label===undefined)return store.read("SiriLLMStage41")||"";
-  store.write(label ? new Date().toLocaleTimeString()+" · 请求端 4.14 · "+label : "", "SiriLLMStage41");
+  store.write(label ? new Date().toLocaleTimeString()+" · 请求端 4.15 · "+label : "", "SiriLLMStage41");
  } catch { return ""; }
 }
 const routes=use("constants").PATTERNS;
