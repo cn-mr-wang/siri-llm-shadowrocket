@@ -1,5 +1,5 @@
-#!name=Siri LLM Custom (Shadowrocket v4.12)
-#!desc=远程加载 V4.12 脚本。分开记录对话和绘图模型及图片读取状态。请禁用其他版本。
+#!name=Siri LLM Custom (Shadowrocket v4.13)
+#!desc=远程加载 V4.13 脚本。分开记录对话和绘图模型及图片读取状态。请禁用其他版本。
 #!author=baby (upstream), Shadowrocket configuration adaptation
 #!category=AI
 #!arguments=Provider:"relay",RelayURL:"https://api.minimax.cn/v1",RelayKey:"REPLACE_ME",RelayModel:"MiniMax-M4",RelayFormat:"openai",ImageProvider:"{{{UNSET}}}",ImageModel:"{{{UNSET}}}",GeminiKey:"{{{UNSET}}}",GeminiModel:"gemini-3.5-flash-lite",GrokKey:"{{{UNSET}}}",GrokModel:"grok-4.7",ClaudeKey:"{{{UNSET}}}",ClaudeModel:"claude-sonnet-5-5",OpenAIKey:"{{{UNSET}}}",OpenAIModel:"gpt-6-luna",DeepSeekKey:"{{{UNSET}}}",DeepSeekModel:"deepseek-flash",SystemPrompt:"{{{UNSET}}}",ComposePrompt:"{{{UNSET}}}",VisionPrompt:"{{{UNSET}}}",MaxTokens:"{{{UNSET}}}",Timeout:"60",Policy:"{{{UNSET}}}",AccountText:"{model} · {balance}",EnableChat:"1",EnableCompose:"1",EnableVision:"1",EnableAccount:"1",LogLevel:"WARN"
