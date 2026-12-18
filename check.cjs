@@ -32,7 +32,14 @@ delete store['SiriLLMImage_'+id+'_1'];assert.equal((await run(url)).status,404);
 for(const prompt of ["帮我画一条狗","直接画图，小企鹅"]){
  calls=[];const direct=await ask(prompt); assert.deepEqual(calls,[draw]);assert.equal(state().model,"直绘");assert(direct.body.includes(state().cacheId));assert.match((await view()).stage,/图片响应已构造/);
 }
+calls=[];
+const probe=await ask("测试公网图片。");
+assert.deepEqual(calls,[]);
+assert(probe.body.includes("image_generator_image"));
+assert(probe.body.includes("https://raw.githubusercontent.com/github/explore/main/topics/python/python.png"));
+assert.equal(state().cacheId,undefined);
+assert.equal(state().ok,true);
 broken=true;await ask();assert.equal(state().ok,false);assert.match(state().error,/存储/);
 mode='text';await ask();assert.equal(state().kind,'text');assert(!state().drawModel);
-assert(stages.some(x=>x.includes("请求端 4.14")));assert(peak>60000 && peak<61000);assert(stages.some(x=>x.includes("缓存完成")));assert(page.body.includes("最近请求 · V4.14"));console.log("PASS",peak)
+assert(stages.some(x=>x.includes("请求端 4.15")));assert(peak>60000 && peak<61000);assert(stages.some(x=>x.includes("缓存完成")));assert(page.body.includes("最近请求 · V4.15"));console.log("PASS",peak)
 })().catch(e=>{console.error(e);process.exitCode=1})
