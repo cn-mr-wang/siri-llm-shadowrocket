@@ -25,7 +25,7 @@
 
 
 (()=>{"use strict";
-const VERSION="4.25";
+const VERSION="4.26";
 const factory={},cache={};
 function use(k){if(!cache[k])cache[k]=factory[k]();return cache[k]}
 factory["web"]=()=>{
@@ -960,8 +960,76 @@ const CHUNK_CHARS = 60_000;
 /** 一张图最多拆几块 */
 const MAX_CHUNKS = 200;
 /** 本地最多留几张图、所有图加起来最多几块 */
-const KEEP_IMAGES = 5;
-const KEEP_CHUNKS = 300;
+const defaults={count:5,days:0,mb:18};
+const limits={count:[1,3,5,10,20],days:[0,1,7,30,90],mb:[12,18,32,64]};
+const validPolicy=p=>p && Object.keys(limits).every(k=>limits[k].includes(p[k]));
+const sessionKey="SiriLLMSessions";
+function byteCount(str){
+ let n=0;
+ for(const c of str||""){const u=c.codePointAt(0);n+=u<128?1:u<2048?2:u<65536?3:4}
+ return n;
+}
+function putState(change){
+ if(Storage.setItem(KEY,{...readState(),...change})===false)throw Error("无法更新缓存索引");
+}
+function erase(key){
+ if(Storage.removeItem(key)===false||$persistentStore.read(key))throw Error("缓存清除失败，请重试");
+}
+// Migrate older indexes once. An unknown creation time starts at migration.
+function indexOfImages(state){
+ return (state.images||[]).map(item=>{
+  const {id,n}=typeof item==="string"?{id:item,n:1}:item;
+  if(!/^[a-f0-9]{32}$/.test(id)||!Number.isInteger(n)||n<1||n>MAX_CHUNKS)throw Error("图片索引异常");
+  if(item.t && Number.isInteger(item.bytes))return item;
+  const old=state.history?.find(x=>x.cacheId===id);
+  const head=Storage.getItem(chunkKey(id,0),{});
+  let bytes=0;
+  for(let i=0;i<n;i++)bytes+=($persistentStore.read(chunkKey(id,i))||"").length;
+  return {id,n,bytes,t:old?.t||Date.now(),unknown:!old?.t,mime:head.mime,size:old?.size,w:old?.w,h:old?.h};
+ });
+}
+function maintain({add,policy,drop}={}){
+ const state=readState();
+ const p=policy||(validPolicy(state.retention)?state.retention:defaults);
+ const entries=indexOfImages(state);
+ if(add)entries.push(add);
+ let bytes=0;
+ const keep=[],remove=[];
+ for(const x of entries.reverse()){
+  if(drop==="images"||drop===x.id||(p.days&&Date.now()-x.t>=p.days*86400000)||keep.length>=p.count||bytes+x.bytes>p.mb*1048576)remove.push(x);
+  else {keep.push(x);bytes+=x.bytes}
+ }
+ keep.reverse();
+ if(add&&!keep.includes(add))throw Error("图片超过容量限制");
+ if(policy||add||remove.length||JSON.stringify(keep)!==JSON.stringify(state.images||[])){
+  // Keep removed keys discoverable if a write fails midway.
+  putState({images:[...keep,...remove],retention:p});
+  for(const x of remove)for(let i=0;i<x.n;i++)erase(chunkKey(x.id,i));
+  if(remove.length)putState({images:keep});
+ }
+ return {gallery:keep.slice().reverse(),bytes,policy:p,limits};
+}
+function cacheView(){
+ const data=maintain();
+ const sessions=Storage.getItem(sessionKey,{});
+ const sessionBytes=byteCount($persistentStore.read(sessionKey));
+ const state=readState();
+ const other=byteCount($persistentStore.read(KEY))+byteCount($persistentStore.read("SiriLLMStage41"));
+ return {...data,sessions:Object.keys(sessions).length,sessionBytes,total:data.bytes+sessionBytes+other};
+}
+function clean(scope,id){
+ if(scope==="one"){
+  if(!/^[0-9a-f]{32}$/.test(id)||!indexOfImages(readState()).some(x=>x.id===id))throw Error("图片不存在");
+  maintain({drop:id});
+ }
+ if(scope==="images"||scope==="all")maintain({drop:"images"});
+ if(scope==="memory"||scope==="all")erase(sessionKey);
+ if(scope==="all"||scope==="logs"){
+  erase("SiriLLMStage41");
+  putState({ok:0,fail:0,passed:0,last:undefined,test:undefined,history:undefined,...(scope==="all"?{balance:undefined}:{})});
+ }
+}
+
 /** 请求记录最多留几条（设置面板的「最近请求」用） */
 const KEEP_HISTORY = 20;
 
@@ -1039,15 +1107,17 @@ function saveBalance(balance) {
 const chunkKey = (id, index) => `${IMAGE_PREFIX}${id}${index ? `_${index}` : ""}`;
 
 /** 把图片按块存进 Surge 本地存储（有一块写失败就撤回已写的），再按张数和块数淘汰最旧的 */
-function saveImage({ id, mime, b64 }) {
+function saveImage({ id, mime, b64, size, w, h }) {
 	const parts = Math.max(1, Math.ceil(b64.length / CHUNK_CHARS));
 	const written = [];
+ let bytes=0;
 	try {
 		for (let index = 0; index < parts; index++) {
 			if(index===0 || index===parts-1 || index%10===0) stage("写入图片 "+(index+1)+"/"+parts);
    const key = chunkKey(id, index);
 			const piece = b64.slice(index * CHUNK_CHARS, (index + 1) * CHUNK_CHARS);
 			written.push(key);
+ bytes+=JSON.stringify(index?{b64:piece}:{mime,b64:piece,parts,length:b64.length}).length;
 			if (Storage.setItem(key, index ? { b64: piece } : { mime, b64: piece, parts, length: b64.length }) === false || Storage.getItem(key)?.b64 !== piece) throw new Error(`图片没能写进 ${APP} 本地存储。`);
 		}
 	} catch (error) {
@@ -1055,14 +1125,8 @@ function saveImage({ id, mime, b64 }) {
 		throw error;
 	}
 	stage("更新图片索引");
- const kept = [...(readState().images ?? []).map(entry => (typeof entry === "string" ? { id: entry, n: 1 } : entry)), { id, n: parts }];
-	let chunks = kept.reduce((sum, entry) => sum + entry.n, 0);
-	while (kept.length > 1 && (kept.length > KEEP_IMAGES || chunks > KEEP_CHUNKS)) {
-		const old = kept.shift();
-		chunks -= old.n;
-		for (let index = 0; index < old.n; index++) Storage.removeItem(chunkKey(old.id, index));
-	}
-	patchState({ images: kept });
+ try{maintain({add:{id,n:parts,t:Date.now(),bytes,size,w,h,mime}})}
+ catch(e){if(!readState().images?.some(x=>x.id===id))for(const key of written)Storage.removeItem(key);throw e}
  const verified=loadImage(id);
  if(!verified || verified.b64.length!==b64.length)throw new Error("图片缓存完整性校验失败");
 }
@@ -1093,7 +1157,7 @@ function imageStage(id,step){
  }catch{}
 }
 
-return {CHUNK_CHARS,MAX_CHUNKS,KEEP_HISTORY,readState,recordRequest,recordPass,recordTest,resetStats,saveBalance,saveImage,loadImage,imageStage};};
+return {maintain,cacheView,validPolicy,clean,CHUNK_CHARS,MAX_CHUNKS,KEEP_HISTORY,readState,recordRequest,recordPass,recordTest,resetStats,saveBalance,saveImage,loadImage,imageStage};};
 factory["web-api"]=()=>{
 const { describeAccount }=use("account");
 const { ARGUMENTS }=use("arguments");
@@ -1111,7 +1175,7 @@ const { describeEntry, describeTest }=use("panel");
 const { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName }=use("providers");
 const { clearSettings, loadArgs, readSettings, saveSettings }=use("settings");
 const { isSettingName, normalizeValues }=use("settings-rules");
-const { loadImage, readState, recordTest, resetStats }=use("state");
+const { maintain,cacheView,validPolicy,clean,loadImage, readState, recordTest, resetStats }=use("state");
 const { testModel }=use("test-model");
 const { DEFAULT_VISION_PROMPT }=use("vision");
 
@@ -1179,7 +1243,8 @@ function buildView() {
 	const args = loadArgs();
 	const cfg = resolveConfig(args);
 	const features = describeFeatures(args);
-	const state = readState();
+	const localCache=cacheView();
+ const state = readState();
 	const values = {};
 	const secrets = {};
 	for (const { name, value } of ARGUMENTS) {
@@ -1228,7 +1293,7 @@ function buildView() {
 	};
 	return {
 		ok: true,
-		version: VERSION,
+		version: VERSION,localCache,
 		values,
 		secrets,
 		saved: Object.keys(readSettings()),
@@ -1373,7 +1438,24 @@ async function balance() {
 }
 
 const ACTIONS = {
- preview: ({at})=>{
+ "cache-manage":({scope,id,count,days,mb})=>{
+  if(scope==="policy"){
+   if(!validPolicy({count,days,mb}))throw new ApiError("保留规则无效");
+   maintain({policy:{count,days,mb}});
+  }else{
+   if(!["one","images","memory","logs","all"].includes(scope))throw new ApiError("清理范围无效");
+   clean(scope,id);
+  }
+  return buildView();
+ },
+ preview: ({at,id})=>{
+ const gallery=maintain().gallery;
+ if(id!==undefined){
+  if(!gallery.some(x=>x.id===id))return {ok:false,error:"原图已清除或过期"};
+  const image=loadImage(id);
+  if(!image||!["image/png","image/jpeg","image/webp"].includes(image.mime))return {ok:false,error:"原图缓存不完整"};
+  return {ok:true,...image};
+ }
  const candidates=(readState().history||[]).filter(x=>x.t===at && x.ok && x.kind==="image" && x.cacheId);
  if(candidates.length!==1)return {ok:false,error:"此记录不可预览"};
  const img=loadImage(candidates[0].cacheId);
@@ -1869,7 +1951,7 @@ function publishImage(bytes, source) {
  // 直接复用标准 Base64，其他格式只对当前片段编码
  const raw=source?.b64;
  const reuse=raw && raw.length===4*Math.ceil(size/3) && !/[^A-Za-z0-9+/=]/.test(raw);
- saveImage({ id, mime: info.mime, b64: reuse ? raw : {
+ saveImage({ id, mime: info.mime, size, w:info.width, h:info.height, b64: reuse ? raw : {
   length:4*Math.ceil(bytes.length/3),
   slice:(start,end)=>bytesToBase64(bytes.subarray(start*3/4,end*3/4))
  } });
@@ -3987,7 +4069,7 @@ function client(boot) {
  if(!raw.length||(entry.size && raw.length!==entry.size))throw Error("length");
  const bytes=new Uint8Array(raw.length);
  for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
- return new File([bytes],"Siri-"+entry.previewAt+"."+ext,{type:r.mime});
+ return new File([bytes],"Siri-"+(entry.id||entry.previewAt)+"."+ext,{type:r.mime});
 };
 const previewButton=entry=>{
  const box=h("div",{}),title="查看与保存原图";
@@ -3995,7 +4077,7 @@ const previewButton=entry=>{
   if(box.childNodes.length){box.replaceChildren();button.textContent=title;return}
   button.disabled=true;button.textContent="读取中…";
   try{
-   const r=await api("preview",{at:entry.previewAt});
+   const r=await api("preview",entry.id?{id:entry.id}:{at:entry.previewAt});
    if(!r.ok){box.replaceChildren(h("p",{class:"err"},r.error||"原图已过期"));return}
    const file=originalFile(r,entry);
    const status=h("p",{class:"l2",role:"status"},"下载保留原文件。分享时选「存储到文件」可保存原图。");
@@ -4334,12 +4416,60 @@ const previewButton=entry=>{
 		);
 	};
 
-	const maintenanceCard = () => {
+	const space=n=>n>=1048576?(n/1048576).toFixed(2)+" MiB":n>=1024?(n/1024).toFixed(1)+" KiB":n+" B";
+let cacheBusy=false;
+async function manageCache(scope,message,extra={}){
+ if(cacheBusy||!await ask(scope==="policy"?"应用保留规则":"确认清理",message,{confirm:scope==="policy"?"应用":"清除",danger:true})||cacheBusy)return;
+ cacheBusy=true;
+ try{
+  const result=await api("cache-manage",{scope,...extra});
+  if(!result.ok)return toast(result.error||"操作失败，请刷新检查","bad");
+  if(scope==="logs"||scope==="all")ui.testResult=null;
+  if(scope==="images"||scope==="all"||scope==="one"||scope==="policy")ui.drawResult=null;
+  applyRuntime(result);
+  if(scope==="policy")renderOne("retention");
+  toast(scope==="policy"?"保留规则已更新":"已清除");
+ }finally{cacheBusy=false}
+}
+const galleryCard=()=>{
+ const images=view.localCache.gallery;
+ return card({title:"本地图库",hint:images.length+" 张 · 独立于请求记录",action:linkButton("刷新",async()=>{if(!await reloadStatus())toast("刷新失败","bad")})},
+ images.length?list(images.map((x,i)=>row(grow(h("p",{class:"l1"},x.unknown?"旧版原图 "+(i+1):new Date(x.t).toLocaleString()),
+ h("p",{class:"l2"},[x.w&&x.h?x.w+"×"+x.h:"",x.mime,x.size?space(x.size):""].filter(Boolean).join(SEP)),
+ linkButton("删除",()=>manageCache("one","仅删除这张本地原图，操作无法撤销。",{id:x.id})), "　",previewButton(x))))):
+ foot("生成的图片会保存在这里。清除请求记录不会删除原图。"));
+};
+const cacheCard=()=>{
+ const c=view.localCache;
+ return card({title:"缓存管理",hint:"已索引数据约 "+space(c.total),action:linkButton("刷新",async()=>{if(!await reloadStatus())toast("刷新失败","bad")})},
+ list([staticRow("图库缓存",c.gallery.length+" 张 · "+space(c.bytes)),staticRow("本地会话",c.sessions+" 段 · "+space(c.sessionBytes)),
+ staticRow("请求记录",view.history.length+" 条"),
+ actionRow(button({text:"清除请求记录",onclick:()=>manageCache("logs","清除请求记录、统计和连接测试结果。图库和对话记忆会保留。")}),
+ button({text:"清除对话记忆",onclick:()=>manageCache("memory","删除本地会话和会话附件，后续追问将失去上下文。图库和请求记录会保留。")})),
+ actionRow(button({text:"清空图库",onclick:()=>manageCache("images","删除所有已索引的本地原图，无法撤销。已下载文件不受影响。")}),
+ button({text:"一键清理缓存",danger:true,onclick:()=>manageCache("all","将清除本地图库、会话、请求记录、统计、测试结果和余额缓存。密钥、模型和保留规则不变。请先下载需要的原图。")}))]),
+ foot("按本地存储内容估算，含 Base64 编码开销，不含应用自身占用。清理不会删除服务商端的数据。"));
+};
+const retentionCard=()=>{
+ const c=view.localCache,p={...c.policy};
+ const choice=(title,key,unit)=>{
+  const fmt=n=>n?n+" "+unit:"不限时间";
+  const value=h("span",{class:"value"},fmt(p[key]));
+  const select=h("select",{"aria-label":title,onchange:()=>{p[key]=Number(select.value);value.textContent=fmt(p[key])}},
+   c.limits[key].map(n=>h("option",{value:String(n),selected:n===p[key]},fmt(n))));
+  return h("div",{class:"row chevron"},label(title),value,select);
+ };
+ return card({title:"图库自动清理"},list([choice("最多保留","count","张"),choice("保留时间","days","天"),choice("容量上限","mb","MiB"),
+ actionRow(button({text:"应用保留规则",onclick:()=>manageCache("policy","立即清理过期或超限的图片，优先保留新图。已删除的原图无法恢复。",p)}))]),
+ foot("打开或刷新面板、读取图库及保存新图时执行。无日期的旧图从首次迁移起计时。此处规则单独保存。"));
+};
+
+ const maintenanceCard = () => {
 		const count = view.saved.filter(name => !name.startsWith("Custom")).length;
 		const customs = idsOf(saved).length;
 		return card(
 			{ title: "维护" },
-			list([actionRow(button({ text: "清除统计", onclick: clearStats }), button({ text: "恢复为" + source.name, danger: true, onclick: resetAll }))]),
+			list([actionRow(button({ text: "恢复为" + source.name, danger: true, onclick: resetAll }))]),
 			foot([count ? "面板里保存了 " + count + " 项设置，它们优先于" + source.name + "。" : "还没有在面板里保存过设置，现在用的都是" + source.name + "。", customs ? "另有 " + customs + " 个自定义服务商，恢复时会保留。" : ""].filter(Boolean).join("\n")),
 		);
 	};
@@ -4380,14 +4510,14 @@ const previewButton=entry=>{
 
 	/** 页面 → 里面的卡片（id 就是 renderOne 用的名字） */
 	const PAGES = [
-		{ id: "overview", label: "概览", glyph: "home", cards: ["hero", "stats", "takeover", "history"] },
+		{ id: "overview", label: "概览", glyph: "home", cards: ["hero", "stats", "takeover", "gallery", "history"] },
 		{ id: "models", label: "模型", glyph: "cpu", cards: ["model", "test", "image"] },
 		{ id: "prompts", label: "提示词", glyph: "text", cards: ["prompt:SystemPrompt", "prompt:ComposePrompt", "prompt:VisionPrompt"] },
 		{ id: "features", label: "接管", glyph: "toggle", cards: ["intro", "feature:vision", "feature:compose", "feature:chat", "feature:account"] },
-		{ id: "settings", label: "设置", glyph: "sliders", cards: ["look", "general", "maintenance", "about"] },
+		{ id: "settings", label: "设置", glyph: "sliders", cards: ["cache","retention","look", "general", "maintenance", "about"] },
 	];
 
-	const BUILDERS = { hero: heroCard, stats: statsCard, takeover: takeoverCard, history: historyCard, model: modelCard, test: testCard, image: imageCard, intro: introCard, look: lookCard, general: generalCard, maintenance: maintenanceCard, about: aboutCard };
+	const BUILDERS = { cache:cacheCard,retention:retentionCard,gallery:galleryCard,hero: heroCard, stats: statsCard, takeover: takeoverCard, history: historyCard, model: modelCard, test: testCard, image: imageCard, intro: introCard, look: lookCard, general: generalCard, maintenance: maintenanceCard, about: aboutCard };
 
 	/** 按 id 生成一张卡片 */
 	const build = id => {
@@ -4535,8 +4665,8 @@ const previewButton=entry=>{
 
 	/** 把接口返回的运行信息放进 view，并重画受影响的卡片（不动设置项，不打断正在输入的内容） */
 	function applyRuntime(result) {
-		Object.assign(view, { status: result.status, config: result.config, stats: result.stats, stage: result.stage, history: result.history });
-		for (const id of ["hero", "stats", "takeover", "history"]) renderOne(id);
+		Object.assign(view, { localCache:result.localCache, status: result.status, config: result.config, stats: result.stats, stage: result.stage, history: result.history });
+		for (const id of ["hero", "stats", "takeover", "gallery", "history","cache","test","image"]) renderOne(id);
 		chrome.header.replaceChildren(...headerKids());
 	}
 
@@ -4582,15 +4712,6 @@ const previewButton=entry=>{
 		ui.drawResult = await api("draw", { values: draft, prompt: ui.drawText });
 		ui.drawBusy = false;
 		renderOne("image");
-	}
-
-	async function clearStats() {
-		if (!(await ask("清除统计", "将清除统计和测试记录，原图下载入口也会消失。请先保存需要的图片。继续清除吗？", { confirm: "清除" }))) return;
-		const result = await api("clear-stats");
-		if (!result.ok) return toast(result.error, "bad");
-		ui.testResult = null;
-		applyRuntime(result);
-		toast("已清除");
 	}
 
 	async function resetAll() {
