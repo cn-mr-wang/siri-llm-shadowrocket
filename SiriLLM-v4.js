@@ -152,16 +152,9 @@ function run() {
 			log.warn(`本地没有这张图片：${id ?? "地址格式不对"}`);
 			return complete({ response: { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" }, body: NOT_FOUND.buffer } });
 		}
-		const request = globalThis.$request ?? {};
-		const encoded = image.b64.replace(/\s/g, "");
-		if ( /[^A-Za-z0-9+/=]/.test(encoded) ||
-			!["image/png", "image/jpeg", "image/webp"].includes(image.mime)) {
-			throw new Error("缓存图片数据格式无效");
-		}
-		const svg = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image width="100%" height="100%" preserveAspectRatio="xMidYMid meet" xlink:href="data:' + image.mime + ';base64,' + encoded + '"/></svg>';
-		const headers = { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
-		imageStage(id, "已读取 · 提交 SVG 文本 · " + svg.length + " 字符 · " + (request.method || "GET"));
-		return complete({ response: { status: 200, headers, body: request.method === "HEAD" ? "" : svg } });
+		const bytes = base64ToBytes(image.b64);
+		imageStage(id, "已读取 · 原版 Uint8Array · " + bytes.length + " 字节");
+		return complete({ response: { status: 200, headers: { "Content-Type": image.mime, "Cache-Control": "public, max-age=86400" }, body: bytes } });
 	} catch (error) {
 		imageStage(id,"取图失败 · 读取或返回异常");log.error("图片返回异常");
 		complete({});
@@ -4001,7 +3994,7 @@ function client(boot) {
 	const historyCard = () => {
 		const items = view.history.slice(0, 8);
 		return card(
-			{ title: "最近请求 · V4.13", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
+			{ title: "最近请求 · V4.14", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
 			items.length ? list(items.map(logRow)) : h("div", { class: "empty" }, h("p", { class: "t" }, "还没有请求"), h("p", {}, "用 Siri、写作工具或视觉智能问一次，这里就会有记录。")),
 		);
 	};
@@ -5827,7 +5820,7 @@ function stage(label) {
  try {
   const store=globalThis.$persistentStore;
   if(label===undefined)return store.read("SiriLLMStage41")||"";
-  store.write(label ? new Date().toLocaleTimeString()+" · 请求端 4.13 · "+label : "", "SiriLLMStage41");
+  store.write(label ? new Date().toLocaleTimeString()+" · 请求端 4.14 · "+label : "", "SiriLLMStage41");
  } catch { return ""; }
 }
 const routes=use("constants").PATTERNS;
