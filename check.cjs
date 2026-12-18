@@ -48,7 +48,15 @@ const png=Buffer.from(inline.body.match(/data:image\/png;base64,([a-zA-Z0-9+/=]+
 assert.equal(png.readUInt32BE(16),288);
 assert.equal(png.readUInt32BE(20),288);
 assert.equal(png.subarray(-8,-4).toString(),"IEND");
+const tiny=await ask("测试小图片");
+assert(tiny.body.includes("data:image/png;base64,") && tiny.body.length < inline.body.length);
+const local=await ask("测试本地图片");
+assert.equal(state().drawModel,"本地图片测试");
+const localURL=local.body.match(/https:[^" ]+?\.png/)[0];
+assert(localURL.includes(state().cacheId));
+assert(png.equals(Buffer.from((await run(localURL)).body)));
+assert.deepEqual(calls,[]);
 broken=true;await ask();assert.equal(state().ok,false);assert.match(state().error,/存储/);
 mode='text';await ask();assert.equal(state().kind,'text');assert(!state().drawModel);
-assert(stages.some(x=>x.includes("请求端 4.16")));assert(peak>60000 && peak<61000);assert(stages.some(x=>x.includes("缓存完成")));assert(page.body.includes("最近请求 · V4.16"));console.log("PASS",peak)
+assert(stages.some(x=>x.includes("请求端 4.17")));assert(peak>60000 && peak<61000);assert(stages.some(x=>x.includes("缓存完成")));assert(page.body.includes("最近请求 · V4.17"));console.log("PASS",peak)
 })().catch(e=>{console.error(e);process.exitCode=1})
