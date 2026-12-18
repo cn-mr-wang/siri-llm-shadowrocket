@@ -1,4 +1,4 @@
-// SiriLLM V4 · Shadowrocket · modified 2026-12-17
+// SiriLLM V4 · Shadowrocket · modified 2026-12-18
 // Based on githubdulong/Script 0269e9de4ee4ccc120a6fe1585b68e760e9c0c45, BabyBackup/siri-llm
 // Local adapter, model timings and image diagnostics
 // MIT License
@@ -3125,7 +3125,7 @@ async function run() {
  if(pic && !body.includes(pic.url))throw Error("图片引用缺失");
  }catch(err){note({ok:false,error:"响应构造失败"});throw err}
  stage(outcome.ok?(pic?"图片响应已构造":"文字响应已构造"):"模型或缓存失败");
- note({ok:outcome.ok,error:outcome.error,step:outcome.probe?outcome.probe+"响应已构造":pic?"已缓存 · 等待取图":undefined});
+ note({ok:outcome.ok,error:outcome.error,step:outcome.probe?outcome.probe+"响应已构造":pic?"原图已缓存":undefined});
 		finish({ response: { status: 200, headers: SSE_HEADERS, body } });
 	} catch (error) {
 		stage("脚本异常"); log.error(reasonOf(error));
@@ -3977,19 +3977,50 @@ function client(boot) {
 			list(view.features.map(item => row(chip(FEATURE_ICON[item.id], item.enabled ? "" : "muted"), grow(label(item.name)), badge(item.enabled ? "已开启" : "已关闭", item.enabled ? "good" : "")))),
 		);
 
-	const previewButton=entry=>{
- const box=h("div",{}),button=linkButton("查看缓存图片",async()=>{
- if(box.childNodes.length){box.replaceChildren();button.textContent="查看缓存图片";return}
- button.disabled=true;button.textContent="读取中…";
- const r=await api("preview",{at:entry.previewAt});
- button.disabled=false;button.textContent="收起";
- box.replaceChildren(r.ok?h("img",{src:"data:"+r.mime+";base64,"+r.b64,width:"100%",alt:"本次生成的图片"}):h("p",{class:"err"},r.error));
- if(r.ok&&r.url){
- const link=document.createElement("a");link.href=r.url;link.target="_blank";link.rel="noopener noreferrer";link.textContent="直接打开 Siri 图片地址（HTTP 测试）";box.appendChild(link);
- }
+	const originalFile=(r,entry)=>{
+ const ext={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}[r.mime];
+ if(!ext||!r.b64)throw Error("format");
+ const raw=atob(r.b64);
+ if(!raw.length||(entry.size && raw.length!==entry.size))throw Error("length");
+ const bytes=new Uint8Array(raw.length);
+ for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+ return new File([bytes],"Siri-"+entry.previewAt+"."+ext,{type:r.mime});
+};
+const previewButton=entry=>{
+ const box=h("div",{}),title="查看与保存原图";
+ const button=linkButton(title,async()=>{
+  if(box.childNodes.length){box.replaceChildren();button.textContent=title;return}
+  button.disabled=true;button.textContent="读取中…";
+  try{
+   const r=await api("preview",{at:entry.previewAt});
+   if(!r.ok){box.replaceChildren(h("p",{class:"err"},r.error||"原图已过期"));return}
+   const file=originalFile(r,entry);
+   const status=h("p",{class:"l2",role:"status"},"下载保留原文件。分享时选「存储到文件」可保存原图。");
+   const img=h("img",{src:"data:"+r.mime+";base64,"+r.b64,width:"100%",alt:"缓存原图",onerror:()=>{status.textContent="无法预览，请下载后检查文件。"}});
+   const download=linkButton("下载原图",()=>{
+    try{
+     const url=URL.createObjectURL(file);
+     setTimeout(()=>URL.revokeObjectURL(url),60000);
+     const a=h("a",{href:url,download:file.name,rel:"noopener",hidden:true});
+     document.body.append(a);
+     try{a.click()}finally{a.remove()}
+     status.textContent="请查看 Safari 下载列表。若未开始，可分享或长按图片保存。";
+    }catch{status.textContent="下载未启动，请分享或长按图片保存。"}
+   });
+   const payload={files:[file]};
+   let supported=false;
+   try{supported=!!navigator.share && !!navigator.canShare?.(payload)}catch{}
+   const share=supported?linkButton("分享原图",async()=>{
+    try{await navigator.share(payload)}
+    catch(e){if(e.name!=="AbortError")status.textContent="无法分享，请选择下载原图。"}
+   }):null;
+   box.replaceChildren(img,h("p",{class:"l2"},file.name+" · "+file.size.toLocaleString()+" 字节"),
+    h("div",{},download,"　",share),status);
+  }catch{box.replaceChildren(h("p",{class:"err"},"无法读取完整原图，请收起后重试。"))}
+  finally{button.disabled=false;button.textContent="收起"}
  });
  return [button,box];
- };
+};
  const logRow = entry => {
 		const pic=entry.kind==="image",bad=entry.step?.includes("失败"),sec=n=>(n/1000).toFixed(1)+" 秒";
  const tone = bad?"bad":entry.pass ? "muted" : entry.ok ? "good" : "bad";
@@ -4013,7 +4044,7 @@ function client(boot) {
 	const historyCard = () => {
 		const items = view.history.slice(0, 8);
 		return card(
-			{ title: "最近请求 · V4.17", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
+			{ title: "最近请求 · V4.24", hint: view.stage || "", action: (items.length || view.stage) ? linkButton("清除", clearStats) : null },
 			items.length ? list(items.map(logRow)) : h("div", { class: "empty" }, h("p", { class: "t" }, "还没有请求"), h("p", {}, "用 Siri、写作工具或视觉智能问一次，这里就会有记录。")),
 		);
 	};
@@ -5839,7 +5870,7 @@ function stage(label) {
  try {
   const store=globalThis.$persistentStore;
   if(label===undefined)return store.read("SiriLLMStage41")||"";
-  store.write(label ? new Date().toLocaleTimeString()+" · 请求端 4.17 · "+label : "", "SiriLLMStage41");
+  store.write(label ? new Date().toLocaleTimeString()+" · 请求端 4.24 · "+label : "", "SiriLLMStage41");
  } catch { return ""; }
 }
 const routes=use("constants").PATTERNS;
